@@ -1,5 +1,7 @@
 use bevy::{camera::{ScalingMode, Viewport, visibility::RenderLayers}, prelude::*, sprite::Anchor, window::{PrimaryWindow, WindowMode, WindowResized, WindowResolution}};
 
+mod physics;
+
 #[derive(Resource)]
 struct ControllerInput {
     movement: Vec2,
@@ -36,6 +38,7 @@ fn main() {
                     }),                
                     ..default()
                 }),)
+        .add_plugins(physics::PhysicsPlugin)
         .add_systems(Startup, setup)
         .add_systems(Update, (
             move_stuff,

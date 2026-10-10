@@ -1,0 +1,179 @@
+
+{
+	"allowSleep" : true,
+	"autoClearForces" : true,
+	"body" : 
+	[
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"fixture" : 
+			[
+				
+				{
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "fixture0",
+					"polygon" : 
+					{
+						"vertices" : 
+						{
+							"x" : 
+							[
+								0.1628904640674591,
+								0.1284029185771942,
+								-0.1284029185771942,
+								-0.1628900617361069,
+								-0.1586995273828506,
+								-0.1041107550263405,
+								0.1041107550263405,
+								0.1586997210979462
+							],
+							"y" : 
+							[
+								0.1463719010353088,
+								0.1561012566089630,
+								0.1561012417078018,
+								0.1463714838027954,
+								-0.2881584167480469,
+								-0.5002440214157104,
+								-0.5002440214157104,
+								-0.2881582081317902
+							]
+						}
+					}
+				},
+				
+				{
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "fixture0",
+					"polygon" : 
+					{
+						"vertices" : 
+						{
+							"x" : 
+							[
+								0.1284029185771942,
+								0.09580739587545395,
+								0.03499233350157738,
+								-0.03499255701899529,
+								-0.09580739587545395,
+								-0.1284029185771942
+							],
+							"y" : 
+							[
+								0.1561012566089630,
+								0.4070664048194885,
+								0.4938843548297882,
+								0.4938843548297882,
+								0.4070664048194885,
+								0.1561012417078018
+							]
+						}
+					}
+				}
+			],
+			"linearVelocity" : 0,
+			"massData-I" : 0.02012157998979092,
+			"massData-center" : 
+			{
+				"x" : 8.799893436162165e-08,
+				"y" : -0.03898737207055092
+			},
+			"massData-mass" : 0.2659376859664917,
+			"name" : "body0",
+			"position" : 0,
+			"type" : 2
+		}
+	],
+	"collisionbitplanes" : 
+	{
+		"names" : 
+		[
+			"bitplane1",
+			"bitplane2",
+			"bitplane3",
+			"bitplane4",
+			"bitplane5",
+			"bitplane6",
+			"bitplane7",
+			"bitplane8",
+			"bitplane9",
+			"bitplane10",
+			"bitplane11",
+			"bitplane12",
+			"bitplane13",
+			"bitplane14",
+			"bitplane15",
+			"bitplane16",
+			"bitplane17",
+			"bitplane18",
+			"bitplane19",
+			"bitplane20",
+			"bitplane21",
+			"bitplane22",
+			"bitplane23",
+			"bitplane24",
+			"bitplane25",
+			"bitplane26",
+			"bitplane27",
+			"bitplane28",
+			"bitplane29",
+			"bitplane30",
+			"bitplane31",
+			"bitplane32"
+		]
+	},
+	"continuousPhysics" : true,
+	"gravity" : 
+	{
+		"x" : 0,
+		"y" : -10
+	},
+	"image" : 
+	[
+		
+		{
+			"aspectScale" : 1,
+			"body" : -1,
+			"center" : 0,
+			"corners" : 
+			{
+				"x" : 
+				[
+					-0.2448979616165161,
+					0.2448979616165161,
+					0.2448979616165161,
+					-0.2448979616165161
+				],
+				"y" : [ -0.5, -0.5, 0.5, 0.5 ]
+			},
+			"file" : "1x/ship-alpha.png",
+			"filter" : 1,
+			"glDrawElements" : [ 0, 1, 2, 2, 3, 0 ],
+			"glTexCoordPointer" : [ 0.0, 0.0, 1, 0.0, 1, 1, 0.0, 1 ],
+			"glVertexPointer" : 
+			[
+				-0.2448979616165161,
+				-0.5,
+				0.2448979616165161,
+				-0.5,
+				0.2448979616165161,
+				0.5,
+				-0.2448979616165161,
+				0.5
+			],
+			"name" : "image0",
+			"opacity" : 0.5,
+			"scale" : 1
+		}
+	],
+	"positionIterations" : 3,
+	"stepsPerSecond" : 60.0,
+	"subStepping" : false,
+	"velocityIterations" : 8,
+	"warmStarting" : true
+}

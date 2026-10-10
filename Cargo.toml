@@ -6,6 +6,9 @@ edition = "2024"
 [dependencies]
 bevy = { version = "0.19", default-features = false, features = ["2d", "ui"] }
 log = "0.4.34"
+serde_json = "1.0"
+box2d-rs = "0.0.4"
+fastrand = "2"
 
 # Optimize dependencies even in debug builds; Bevy and Rapier are very slow unoptimized.
 [profile.dev]
