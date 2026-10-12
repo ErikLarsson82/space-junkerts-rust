@@ -9,9 +9,6 @@ struct ControllerInput {
     zoom: f32
 }
 const STICK_DEADZONE: f32 = 0.2;
-const PLAYER_TRANSLATION_SPEED: f32 = 25.;
-const PLAYER_ROTATION_SPEED: f32 = 1.;
-
 const ZOOM_SPEED: f32 = 1.4;
 const ZOOM_MIN: f32 = 0.01;
 const ZOOM_MAX: f32 = 8.;
@@ -27,7 +24,7 @@ const NATIVE: Vec2 = Vec2::new(2560., 1440.);
 
 fn main() {
     App::new()
-        .insert_resource(ControllerInput { movement: Vec2 { x: 0.1, y: 0. }, rotation: 0., zoom: 0. })
+        .insert_resource(ControllerInput { movement: Vec2 { x: 0.1, y: 0. }, rotation: 0., zoom: 1. })
         .add_plugins(DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
@@ -41,8 +38,7 @@ fn main() {
         .add_plugins(physics::PhysicsPlugin)
         .add_systems(Startup, setup)
         .add_systems(Update, (
-            move_stuff,
-            minimap_follow_player.after(move_stuff),
+            minimap_follow_player.after(physics::sync_bodies),
             handle_zoom,
             toggle_fullscreen,
             on_resize_system,
@@ -88,37 +84,6 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
         }),
         RenderLayers::from_layers(&[0]),
         MiniCam,
-    ));
-
-    // Background
-    commands.spawn((
-        Sprite::from_image(
-            asset_server.load("4x/background.png")
-        ),
-        Anchor::TOP_LEFT,
-        Transform::from_translation(
-            native_to_world(0., 0., 0.)
-        )
-    ));
-
-    // Foreground
-    commands.spawn((
-        Sprite::from_image(
-            asset_server.load("4x/asteroid-with-miner.png")
-        ),
-        Anchor::TOP_LEFT,
-        Transform::from_translation(
-            native_to_world(744., 476., 1.)
-        )
-    ));
-    commands.spawn((
-        Sprite::from_image(
-            asset_server.load("4x/astronaut.png"),
-        ),
-        Transform::from_translation(
-            native_to_world(644., 332., 1.)
-        ),
-        Player
     ));
 
     // HUD
@@ -174,16 +139,9 @@ fn handle_zoom(
     if let Projection::Orthographic(ortho) = &mut **projection {
         // stick up = zoom in (smaller scale)
         let factor = (-controller_input.zoom * ZOOM_SPEED * time.delta_secs()).exp();
-        ortho.scale = (ortho.scale * factor).clamp(ZOOM_MIN, ZOOM_MAX);
-    }
-}
-
-fn move_stuff(mut sprite_position: Query<&mut Transform, With<Player>>, time: Res<Time>, controller_input: Res<ControllerInput>) {
-    for mut transform in &mut sprite_position {
-        transform.translation.x += controller_input.movement.x * time.delta_secs() * PLAYER_TRANSLATION_SPEED;
-        transform.translation.y += controller_input.movement.y * time.delta_secs() * PLAYER_TRANSLATION_SPEED;
-
-        transform.rotate_z(controller_input.rotation * time.delta_secs() * -PLAYER_ROTATION_SPEED);
+        let scale = (ortho.scale * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+        ortho.scale = scale;
+        info!("Zoom factor {scale}")
     }
 }
 

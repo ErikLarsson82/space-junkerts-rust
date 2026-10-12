@@ -1,0 +1,177 @@
+
+{
+  "collisionbitplanes" : 
+  {
+    "names" : 
+    [
+      "bitplane1",
+      "bitplane2",
+      "bitplane3",
+      "bitplane4",
+      "bitplane5",
+      "bitplane6",
+      "bitplane7",
+      "bitplane8",
+      "bitplane9",
+      "bitplane10",
+      "bitplane11",
+      "bitplane12",
+      "bitplane13",
+      "bitplane14",
+      "bitplane15",
+      "bitplane16",
+      "bitplane17",
+      "bitplane18",
+      "bitplane19",
+      "bitplane20",
+      "bitplane21",
+      "bitplane22",
+      "bitplane23",
+      "bitplane24",
+      "bitplane25",
+      "bitplane26",
+      "bitplane27",
+      "bitplane28",
+      "bitplane29",
+      "bitplane30",
+      "bitplane31",
+      "bitplane32"
+    ]
+  },
+  "metaworld" : 
+  {
+    "allowSleep" : true,
+    "autoClearForces" : true,
+    "continuousPhysics" : true,
+    "exportOptions" : 
+    {
+      "compactCommonFloats" : true,
+      "compactZeroVecs" : true,
+      "saveFullPathForImages" : false,
+      "saveFullPathForSamplerOutput" : false,
+      "saveImagePathsRelativeToRUBEFile" : false,
+      "saveSamplerOutputPathsRelativeToRUBEFile" : false,
+      "useGsonFormat" : false,
+      "useHumanReadableFloats" : true,
+      "usePrettyPrint" : true
+    },
+    "gravity" : 
+    {
+      "x" : 0,
+      "y" : -10
+    },
+    "metabody" : 
+    [
+      
+      {
+        "angle" : 0,
+        "angularVelocity" : 0,
+        "awake" : true,
+        "fixture" : 
+        [
+          
+          {
+            "density" : 29.31333732604980,
+            "friction" : 0.2,
+            "id" : 1,
+            "name" : "asetoid_fixture",
+            "shapes" : 
+            [
+              
+              {
+                "type" : "polygon"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : 
+              [
+                4.010475158691406,
+                3.997201442718506,
+                3.888123035430908,
+                3.600946664810181,
+                0.8766895532608032,
+                0.5179541110992432,
+                -0.2080187797546387,
+                -0.1910286098718643,
+                -0.5132635235786438,
+                -1.145914435386658,
+                -1.198443531990051,
+                -1.997978568077087,
+                -2.010360479354858,
+                -2.358612298965454,
+                -4.030829906463623,
+                -3.661342144012451,
+                -3.114620208740234,
+                -2.242240428924561,
+                -1.274775385856628,
+                0.1145320087671280,
+                0.5731180906295776,
+                1.613435149192810,
+                3.055776596069336
+              ],
+              "y" : 
+              [
+                -1.150066018104553,
+                -0.7505620121955872,
+                0.2576131224632263,
+                0.8297618627548218,
+                3.586187839508057,
+                3.578860044479370,
+                2.867198228836060,
+                2.328555822372437,
+                1.734704971313477,
+                1.415648937225342,
+                1.854822158813477,
+                1.847519278526306,
+                0.9802209138870239,
+                0.8320437073707581,
+                -0.9159820675849915,
+                -2.165306091308594,
+                -2.664609670639038,
+                -2.661725521087646,
+                -3.600276708602905,
+                -3.600276708602905,
+                -3.363970994949341,
+                -2.883420467376709,
+                -2.022820234298706
+              ]
+            }
+          }
+        ],
+        "id" : 1,
+        "linearVelocity" : 0,
+        "massData-I" : 6525.5097656250,
+        "massData-center" : 
+        {
+          "x" : 0.1789012551307678,
+          "y" : -0.4403000771999359
+        },
+        "massData-mass" : 1035.811401367188,
+        "name" : "asteroid_body",
+        "position" : 0,
+        "type" : "dynamic"
+      }
+    ],
+    "metaimage" : 
+    [
+      
+      {
+        "aspectScale" : 1,
+        "center" : 0,
+        "file" : "../assets/1x/asteroid.png",
+        "filter" : 1,
+        "flip" : false,
+        "id" : 1,
+        "name" : "image0",
+        "opacity" : 0.5,
+        "scale" : 7.25
+      }
+    ],
+    "positionIterations" : 3,
+    "stepsPerSecond" : 60.0,
+    "subStepping" : false,
+    "velocityIterations" : 8,
+    "warmStarting" : true
+  }
+}

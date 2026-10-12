@@ -1,0 +1,173 @@
+
+{
+	"allowSleep" : true,
+	"autoClearForces" : true,
+	"body" : 
+	[
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"fixture" : 
+			[
+				
+				{
+					"density" : 0.5481513738632202,
+					"friction" : 0.2,
+					"name" : "astronaut_head",
+					"polygon" : 
+					{
+						"vertices" : 
+						{
+							"x" : 
+							[
+								0.02507868967950344,
+								0.02507868967950344,
+								-0.1234529539942741,
+								-0.1234529539942741
+							],
+							"y" : 
+							[
+								0.1261211186647415,
+								0.2746527791023254,
+								0.2746527791023254,
+								0.1261211186647415
+							]
+						}
+					}
+				},
+				
+				{
+					"density" : 0.5481513738632202,
+					"friction" : 0.2,
+					"name" : "astronaut_torso",
+					"polygon" : 
+					{
+						"vertices" : 
+						{
+							"x" : 
+							[
+								0.02479449659585953,
+								0.02479449659585953,
+								-0.1739645004272461,
+								-0.1739645004272461
+							],
+							"y" : 
+							[
+								-0.2737936377525330,
+								0.07413536310195923,
+								0.07413536310195923,
+								-0.2737936377525330
+							]
+						}
+					}
+				}
+			],
+			"linearVelocity" : 0,
+			"massData-I" : 0.001655162777751684,
+			"massData-center" : 
+			{
+				"x" : -0.06844221055507660,
+				"y" : -0.02721811644732952
+			},
+			"massData-mass" : 0.05,
+			"name" : "astronaut_body",
+			"position" : 0,
+			"type" : 2
+		}
+	],
+	"collisionbitplanes" : 
+	{
+		"names" : 
+		[
+			"bitplane1",
+			"bitplane2",
+			"bitplane3",
+			"bitplane4",
+			"bitplane5",
+			"bitplane6",
+			"bitplane7",
+			"bitplane8",
+			"bitplane9",
+			"bitplane10",
+			"bitplane11",
+			"bitplane12",
+			"bitplane13",
+			"bitplane14",
+			"bitplane15",
+			"bitplane16",
+			"bitplane17",
+			"bitplane18",
+			"bitplane19",
+			"bitplane20",
+			"bitplane21",
+			"bitplane22",
+			"bitplane23",
+			"bitplane24",
+			"bitplane25",
+			"bitplane26",
+			"bitplane27",
+			"bitplane28",
+			"bitplane29",
+			"bitplane30",
+			"bitplane31",
+			"bitplane32"
+		]
+	},
+	"continuousPhysics" : true,
+	"gravity" : 
+	{
+		"x" : 0,
+		"y" : -10
+	},
+	"image" : 
+	[
+		
+		{
+			"aspectScale" : 1,
+			"body" : -1,
+			"center" : 0,
+			"corners" : 
+			{
+				"x" : 
+				[
+					-0.1749999970197678,
+					0.1749999970197678,
+					0.1749999970197678,
+					-0.1749999970197678
+				],
+				"y" : 
+				[
+					-0.2750000059604645,
+					-0.2750000059604645,
+					0.2750000059604645,
+					0.2750000059604645
+				]
+			},
+			"file" : "1x/astronaut.png",
+			"filter" : 0,
+			"glDrawElements" : [ 0, 1, 2, 2, 3, 0 ],
+			"glTexCoordPointer" : [ 0.0, 0.0, 1, 0.0, 1, 1, 0.0, 1 ],
+			"glVertexPointer" : 
+			[
+				-0.1749999970197678,
+				-0.2750000059604645,
+				0.1749999970197678,
+				-0.2750000059604645,
+				0.1749999970197678,
+				0.2750000059604645,
+				-0.1749999970197678,
+				0.2750000059604645
+			],
+			"name" : "image0",
+			"opacity" : 0.5,
+			"scale" : 0.55
+		}
+	],
+	"positionIterations" : 3,
+	"stepsPerSecond" : 60.0,
+	"subStepping" : false,
+	"velocityIterations" : 8,
+	"warmStarting" : true
+}
