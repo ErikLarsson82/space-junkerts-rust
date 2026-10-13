@@ -38,6 +38,16 @@
       "bitplane32"
     ]
   },
+  "customPropertyDefs" : 
+  [
+    
+    {
+      "class" : "fixture",
+      "displayName" : "portal_to",
+      "name" : "portal_to",
+      "type" : "string"
+    }
+  ],
   "metaworld" : 
   {
     "allowSleep" : true,
@@ -74,7 +84,7 @@
             "density" : 29.31333732604980,
             "friction" : 0.2,
             "id" : 1,
-            "name" : "asetoid_fixture",
+            "name" : "asteroid_fixture",
             "shapes" : 
             [
               
@@ -136,6 +146,34 @@
                 -2.883420467376709,
                 -2.022820234298706
               ]
+            }
+          },
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
+                "name" : "portal_to",
+                "string" : "drill-station-layout"
+              }
+            ],
+            "friction" : 0.2,
+            "id" : 2,
+            "name" : "portal_fixture",
+            "sensor" : true,
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.1435372978448868,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ -1.862411260604858 ],
+              "y" : [ 1.258738994598389 ]
             }
           }
         ],

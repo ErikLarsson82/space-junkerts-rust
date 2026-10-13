@@ -9,6 +9,9 @@ log = "0.4.34"
 serde_json = "1.0"
 box2d-rs = "0.0.4"
 fastrand = "2"
+bevy_tui_texture = { version = "0.3", default-features = false, features = ["2d"] }
+ratatui = { version = "0.30", default-features = false }
+font-kit = "0.14"
 
 # Optimize dependencies even in debug builds; Bevy and Rapier are very slow unoptimized.
 [profile.dev]

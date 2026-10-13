@@ -43,16 +43,16 @@
     
     {
       "class" : "body",
-      "displayName" : "portal_to",
-      "name" : "portal_to",
-      "type" : "string"
+      "displayName" : "test_value",
+      "name" : "test_value",
+      "type" : "bool"
     },
     
     {
       "class" : "body",
-      "displayName" : "test_value",
-      "name" : "test_value",
-      "type" : "bool"
+      "displayName" : "portal_to",
+      "name" : "portal_to",
+      "type" : "string"
     },
     
     {
@@ -106,7 +106,7 @@
             "density" : 4,
             "friction" : 0.2,
             "id" : 1,
-            "name" : "fixture0",
+            "name" : "cargo-module-fixture",
             "shapes" : 
             [
               
@@ -139,7 +139,7 @@
               
               {
                 "name" : "portal_to",
-                "string" : "cargo-module-interior"
+                "string" : "cargo-module-layout"
               }
             ],
             "friction" : 0.2,
@@ -150,14 +150,14 @@
             [
               
               {
-                "radius" : 0.2600217461585999,
+                "radius" : 0.1435372978448868,
                 "type" : "circle"
               }
             ],
             "vertices" : 
             {
-              "x" : [ -0.4098360538482666 ],
-              "y" : [ 0.0 ]
+              "x" : [ -0.2252252101898193 ],
+              "y" : [ -0.2288564145565033 ]
             }
           }
         ],
@@ -165,7 +165,7 @@
         "linearVelocity" : 0,
         "massData-I" : 0.2990227639675140,
         "massData-mass" : 2.678907632827759,
-        "name" : "cargo-bay-body",
+        "name" : "cargo-module-body",
         "position" : 0,
         "type" : "dynamic"
       }
@@ -177,7 +177,7 @@
         "aspectScale" : 1,
         "center" : 0,
         "file" : "../assets/1x/cargo-module.png",
-        "filter" : 1,
+        "filter" : 0,
         "flip" : false,
         "id" : 1,
         "name" : "image0",

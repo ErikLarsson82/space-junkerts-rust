@@ -1,0 +1,180 @@
+use std::sync::Arc;
+
+use bevy::prelude::*;
+
+use bevy::render::render_resource::AsBindGroup;
+use bevy::shader::ShaderRef;
+use bevy::sprite_render::{Material2d, Material2dPlugin};
+
+use bevy_tui_texture::Font as TerminalFont;
+use bevy_tui_texture::prelude::*;
+use font_kit::{family_name::FamilyName, properties::Properties, source::SystemSource};
+
+use ratatui::layout::Layout;
+use ratatui::layout::Constraint;
+use ratatui::layout::Direction;
+use ratatui::widgets::Paragraph;
+use ratatui::widgets::Block;
+use ratatui::widgets::Gauge;
+
+#[derive(Component)]
+struct HudTerminal;
+
+#[derive(Component)]
+struct Spinner;
+
+#[derive(Component)]
+struct IonEngine {
+    phase: u8
+}
+
+/// Custom 2d material: the Rust side of assets/shaders/ion_plasma.wgsl.
+/// Each `#[uniform(0)]` field is packed into the WGSL `IonPlasma` struct at binding 0.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+struct IonPlasmaMaterial {
+    #[uniform(0)]
+    color: LinearRgba,
+    #[uniform(0)]
+    phase: f32,
+}
+
+impl Material2d for IonPlasmaMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/ion_plasma.wgsl".into()
+    }
+}
+
+fn main() {
+    App::new()
+        .add_plugins(DefaultPlugins)
+        .add_plugins(TerminalPlugin::default())
+        .add_plugins(Material2dPlugin::<IonPlasmaMaterial>::default())
+        .add_systems(Startup, setup)
+        .add_systems(Update, spin_system)
+        .add_systems(Update, phase_shift)
+        .add_systems(Update, feed_plasma.after(phase_shift))
+        .add_systems(Update, draw_hud_system.in_set(TerminalSystemSet::Render))
+        .run();
+}
+
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut plasma_materials: ResMut<Assets<IonPlasmaMaterial>>,
+) {
+    commands.spawn(Camera2d);
+
+    // --- the bevy 2d scene ---
+    commands.spawn((
+        Sprite::from_color(Color::srgb(0.9, 0.35, 0.3), Vec2::splat(140.)),
+        Transform::from_xyz(-160., 0., 0.),
+        Spinner,
+    ));
+    commands.spawn((
+        Mesh2d(meshes.add(Rectangle::new(220., 220.))),
+        MeshMaterial2d(plasma_materials.add(IonPlasmaMaterial {
+            color: LinearRgba::rgb(0.3, 0.6, 0.9),
+            phase: 0.,
+        })),
+        Transform::from_xyz(120., -60., 0.),
+    ));
+
+    // --- the ratatui panel, as a UI node on top of it ---
+    commands.spawn((
+        TuiRequest::ui(40, 12, load_system_mono(16)),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(16.),
+            right: Val::Px(16.),
+            ..default()
+        },
+        HudTerminal,
+    ));
+
+    commands.spawn(IonEngine { phase: 0 });
+}
+
+fn spin_system(time: Res<Time>, mut spinners: Query<&mut Transform, With<Spinner>>) {
+    for mut transform in &mut spinners {
+        transform.rotate_z(time.delta_secs());
+    }
+}
+
+fn phase_shift(mut ion_engines: Query<&mut IonEngine>) {
+    for mut ion_engine in &mut ion_engines {
+        ion_engine.phase += 1;
+        if ion_engine.phase > 230 {
+            ion_engine.phase = 0;
+        }
+    }
+}
+
+fn feed_plasma(
+    ion_engines: Query<&IonEngine>,
+    plasmas: Query<&MeshMaterial2d<IonPlasmaMaterial>>,
+    mut materials: ResMut<Assets<IonPlasmaMaterial>>,
+) {
+    let Some(engine) = ion_engines.iter().next() else { return };
+    for handle in &plasmas {
+        if let Some(mut material) = materials.get_mut(handle) {
+            material.phase = engine.phase as f32 / 230.0;
+        }
+    }
+}
+
+fn draw_hud_system(
+    time: Res<Time>,
+    mut terminals: Query<&mut Tui, With<HudTerminal>>,
+    spinner: Single<&Transform, With<Spinner>>,
+    ion_engines: Query<&IonEngine>
+) {
+    let Ok(mut term) = terminals.single_mut() else { return };
+    let turns = spinner.rotation.to_euler(EulerRot::ZYX).0.rem_euclid(std::f32::consts::TAU);
+
+    let mut ion_engine_phase: f64 = 0.0;
+    for ion_engine in &ion_engines {
+        ion_engine_phase = (ion_engine.phase as f64) / 230.0;
+    }
+    let row_size = Constraint::Length(3);
+    term.draw(|frame| {
+        let layout = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints(vec![
+                row_size,
+                row_size,
+                Constraint::Fill(1)
+            ])
+            .split(frame.area());
+
+        frame.render_widget(
+            Paragraph::new(format!("t {:>7.2}s", time.elapsed_secs()))
+                .block(Block::bordered().title("scene")),
+            layout[0],
+        );
+        frame.render_widget(
+            Gauge::default()
+                .block(Block::bordered().title("spin"))
+                .ratio((turns / std::f32::consts::TAU) as f64),
+            layout[1],
+        );
+        frame.render_widget(
+            Gauge::default()
+                .block(Block::bordered().title("ion_engine: phase"))
+                .ratio(ion_engine_phase),
+            layout[2],
+        );
+    });
+}
+
+fn load_system_mono(px: u32) -> Arc<Fonts> {
+    let data = SystemSource::new()
+        .select_best_match(&[FamilyName::Monospace], &Properties::new())
+        .expect("no monospace font found")
+        .load()
+        .expect("failed to load font")
+        .copy_font_data()
+        .expect("failed to copy font data");
+    // Font::new wants &'static [u8]; leaking once at startup is fine here.
+    let data: &'static [u8] = Box::leak(data.to_vec().into_boxed_slice());
+    Arc::new(Fonts::new(TerminalFont::new(data).expect("failed to parse font"), px))
+}

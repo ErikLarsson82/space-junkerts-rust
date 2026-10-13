@@ -1,0 +1,182 @@
+//! Reads RUBE json exports
+
+use std::{cell::RefCell, rc::Rc};
+
+use bevy::prelude::*;
+use box2d_rs::{
+    b2_body::{B2body, B2bodyDef, B2bodyType, BodyPtr},
+    b2_fixture::B2fixtureDef,
+    b2_math::B2vec2,
+    b2_world::{B2world, B2worldPtr},
+    shapes::{b2_circle_shape::B2circleShape, b2_polygon_shape::B2polygonShape},
+};
+use serde_json::Value;
+
+use super::{
+    PIXELS_PER_METER, to_vec2,
+    world::{BodyData, UserData},
+};
+
+// How far a RUBE image's size can be from the size of its art before it is reported, 0.01 = 1%
+const IMAGE_SIZE_TOLERANCE: f32 = 0.01;
+
+/// A RUBE image, in meters
+pub(crate) struct RubeImage {
+    pub(crate) file: String,
+    pub(crate) center: Vec2,
+    pub(crate) size: Vec2,
+}
+
+pub(crate) fn load_json(path: &str) -> Value {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+pub(crate) fn create_body(world: &B2worldPtr<UserData>, json: &Value) -> BodyPtr<UserData> {
+    let body_def = B2bodyDef {
+        body_type: match json["type"].as_i64() {
+            Some(1) => B2bodyType::B2KinematicBody,
+            Some(2) => B2bodyType::B2DynamicBody,
+            _ => B2bodyType::B2StaticBody,
+        },
+        position: json_vec2(&json["position"]),
+        angle: json_f32(&json["angle"]),
+        linear_velocity: json_vec2(&json["linearVelocity"]),
+        angular_velocity: json_f32(&json["angularVelocity"]),
+        linear_damping: json_f32(&json["linearDamping"]),
+        angular_damping: json_f32(&json["angularDamping"]),
+        awake: json["awake"].as_bool().unwrap_or(true),
+        fixed_rotation: json["fixedRotation"].as_bool().unwrap_or(false),
+        bullet: json["bullet"].as_bool().unwrap_or(false),
+        user_data: Some(BodyData {
+            test_value: json_custom_bool(json, "test_value"),
+        }),
+        ..default()
+    };
+    let body = B2world::create_body(world.clone(), &body_def);
+
+    for fixture in json["fixture"].as_array().into_iter().flatten() {
+        let is_sensor = fixture["sensor"].as_bool().unwrap_or(false);
+        let mut fixture_def = B2fixtureDef {
+            // A sensor only detects, it should not make its body heavier or shift its center of mass
+            density: if is_sensor { 0. } else { json_f32(&fixture["density"]) },
+            friction: json_f32(&fixture["friction"]),
+            restitution: json_f32(&fixture["restitution"]),
+            is_sensor,
+            ..default()
+        };
+
+        if let Some(circle) = fixture.get("circle") {
+            let mut shape = B2circleShape::default();
+            shape.m_p = json_vec2(&circle["center"]);
+            shape.base.m_radius = json_f32(&circle["radius"]);
+            fixture_def.shape = Some(Rc::new(RefCell::new(shape)));
+        } else if let Some(polygon) = fixture.get("polygon") {
+            let xs = polygon["vertices"]["x"].as_array().into_iter().flatten();
+            let ys = polygon["vertices"]["y"].as_array().into_iter().flatten();
+            let points: Vec<B2vec2> = xs.zip(ys).map(|(x, y)| B2vec2::new(json_f32(x), json_f32(y))).collect();
+            let mut shape = B2polygonShape::default();
+            shape.set(&points);
+            fixture_def.shape = Some(Rc::new(RefCell::new(shape)));
+        } else {
+            warn!("Skipping fixture {} with unsupported shape", fixture["name"]);
+            continue;
+        }
+
+        B2body::create_fixture(body.clone(), &fixture_def);
+    }
+
+    body
+}
+
+/// What the player can do with a fixture, from the custom property that is set on it
+pub(crate) enum RubeAction<'a> {
+    /// portal_to, with the name of the world file it leads to
+    Portal(&'a str),
+    Cargo,
+    /// battery, with its charge
+    Battery(i32),
+    Terminal,
+}
+
+/// The circle and the action of every fixture of a json body that the player can interact with
+pub(crate) fn interactables_json(json: &Value) -> impl Iterator<Item = (&Value, RubeAction<'_>)> {
+    json["fixture"].as_array().into_iter().flatten().filter_map(|fixture| {
+        let action = if let Some(name) = json_custom_str(fixture, "portal_to") {
+            RubeAction::Portal(name)
+        } else if json_custom_bool(fixture, "cargo") {
+            RubeAction::Cargo
+        } else if let Some(charge) = json_custom_property(fixture, "battery").and_then(|property| property["int"].as_i64()) {
+            RubeAction::Battery(charge as i32)
+        } else if json_custom_bool(fixture, "terminal") {
+            RubeAction::Terminal
+        } else {
+            return None;
+        };
+        Some((fixture.get("circle")?, action))
+    })
+}
+
+/// The first image of a RUBE file.
+/// An image with the custom property `unused` is only a reference in RUBE, and is drawn some other way.
+pub(crate) fn rube_image(json: &Value) -> Option<RubeImage> {
+    let image = json["image"].get(0)?;
+    if json_custom_bool(image, "unused") {
+        return None;
+    }
+    let corners = &image["corners"];
+    // RUBE is set up with the 1x art, the game draws the 4x art
+    let file = image["file"].as_str()?.replace("1x/", "4x/");
+    let size = Vec2::new(json_extent(&corners["x"]), json_extent(&corners["y"]));
+
+    if let Some(pixels) = png_size(&format!("assets/{file}")) {
+        let art_size = pixels / PIXELS_PER_METER;
+        if (size - art_size).abs().max_element() > art_size.max_element() * IMAGE_SIZE_TOLERANCE {
+            warn!("{file} is {size} m in RUBE, but its art is {art_size} m and will be drawn stretched");
+        }
+    }
+
+    Some(RubeImage {
+        file,
+        center: to_vec2(json_vec2(&image["center"])),
+        size,
+    })
+}
+
+/// Width and height of a png in pixels, read from its header
+fn png_size(path: &str) -> Option<Vec2> {
+    let mut header = [0; 24];
+    std::io::Read::read_exact(&mut std::fs::File::open(path).ok()?, &mut header).ok()?;
+    let dimension = |at: usize| u32::from_be_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]]);
+    Some(Vec2::new(dimension(16) as f32, dimension(20) as f32))
+}
+
+/// Distance between the smallest and largest number in a json array
+fn json_extent(values: &Value) -> f32 {
+    let values = values.as_array().into_iter().flatten().map(json_f32);
+    let (min, max) = values.fold((f32::MAX, f32::MIN), |(min, max), v| (min.min(v), max.max(v)));
+    (max - min).max(0.)
+}
+
+fn json_custom_property<'a>(owner: &'a Value, name: &str) -> Option<&'a Value> {
+    owner["customProperties"].as_array().into_iter().flatten().find(|property| property["name"] == name)
+}
+
+/// Value of a RUBE custom bool property, false if the body, fixture or image does not have it
+fn json_custom_bool(owner: &Value, name: &str) -> bool {
+    json_custom_property(owner, name).and_then(|property| property["bool"].as_bool()).unwrap_or(false)
+}
+
+/// Value of a RUBE custom string property of a fixture
+fn json_custom_str<'a>(owner: &'a Value, name: &str) -> Option<&'a str> {
+    json_custom_property(owner, name)?["string"].as_str()
+}
+
+pub(crate) fn json_f32(value: &Value) -> f32 {
+    value.as_f64().unwrap_or(0.) as f32
+}
+
+/// RUBE writes a zero vector as a plain 0 instead of an object
+pub(crate) fn json_vec2(value: &Value) -> B2vec2 {
+    B2vec2::new(json_f32(&value["x"]), json_f32(&value["y"]))
+}

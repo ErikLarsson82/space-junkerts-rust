@@ -17,3 +17,9 @@ Spelet är tänkt att köras på min TV med upplösning 2560x1440 i fullskärm. 
 ## Physics
 Zoom in and out with right stick.
 Use D on keyboard to toggle debug rendering of scene and ship. Ship renders an image and uses box2d body.
+
+## Signpost
+//! Not here:
+//! - Minimap following player: [`crate::camera::minimap_follow_player`] // example if its in pub crate
+//! - Minimap following player: minimap_follow_player in camera.rs // otherwise
+//! 

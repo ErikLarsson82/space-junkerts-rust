@@ -21,6 +21,29 @@
 			[
 				
 				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : -0.2252252101898193,
+							"y" : -0.2288564145565033
+						},
+						"radius" : 0.1435372978448868
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "portal_to",
+							"string" : "ship-alpha-layout"
+						}
+					],
+					"friction" : 0.2,
+					"name" : "portal_fixture",
+					"sensor" : true
+				},
+				
+				{
 					"density" : 1,
 					"friction" : 0.2,
 					"name" : "ship-alpha-fixture",

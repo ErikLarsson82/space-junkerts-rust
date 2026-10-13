@@ -13,9 +13,32 @@
 			[
 				
 				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : -1.862411260604858,
+							"y" : 1.258738994598389
+						},
+						"radius" : 0.1435372978448868
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "portal_to",
+							"string" : "drill-station-layout"
+						}
+					],
+					"friction" : 0.2,
+					"name" : "portal_fixture",
+					"sensor" : true
+				},
+				
+				{
 					"density" : 29.31333732604980,
 					"friction" : 0.2,
-					"name" : "asetoid_fixture",
+					"name" : "asteroid_fixture",
 					"polygon" : 
 					{
 						"vertices" : 
@@ -47,7 +70,7 @@
 				{
 					"density" : 29.31333732604980,
 					"friction" : 0.2,
-					"name" : "asetoid_fixture",
+					"name" : "asteroid_fixture",
 					"polygon" : 
 					{
 						"vertices" : 
@@ -79,7 +102,7 @@
 				{
 					"density" : 29.31333732604980,
 					"friction" : 0.2,
-					"name" : "asetoid_fixture",
+					"name" : "asteroid_fixture",
 					"polygon" : 
 					{
 						"vertices" : 
@@ -93,7 +116,7 @@
 				{
 					"density" : 29.31333732604980,
 					"friction" : 0.2,
-					"name" : "asetoid_fixture",
+					"name" : "asteroid_fixture",
 					"polygon" : 
 					{
 						"vertices" : 
@@ -119,7 +142,7 @@
 				{
 					"density" : 29.31333732604980,
 					"friction" : 0.2,
-					"name" : "asetoid_fixture",
+					"name" : "asteroid_fixture",
 					"polygon" : 
 					{
 						"vertices" : 
@@ -147,7 +170,7 @@
 				{
 					"density" : 29.31333732604980,
 					"friction" : 0.2,
-					"name" : "asetoid_fixture",
+					"name" : "asteroid_fixture",
 					"polygon" : 
 					{
 						"vertices" : 
@@ -173,7 +196,7 @@
 				{
 					"density" : 29.31333732604980,
 					"friction" : 0.2,
-					"name" : "asetoid_fixture",
+					"name" : "asteroid_fixture",
 					"polygon" : 
 					{
 						"vertices" : 
@@ -201,7 +224,7 @@
 				{
 					"density" : 29.31333732604980,
 					"friction" : 0.2,
-					"name" : "asetoid_fixture",
+					"name" : "asteroid_fixture",
 					"polygon" : 
 					{
 						"vertices" : 

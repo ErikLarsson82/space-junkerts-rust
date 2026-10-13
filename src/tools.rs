@@ -1,0 +1,161 @@
+//! What the use trigger does with what the player has in its hands
+
+use std::rc::Rc;
+
+use bevy::prelude::*;
+use box2d_rs::{b2_body::{B2bodyType, BodyPtr}, b2_math::B2vec2};
+
+use crate::{
+    ControllerInput,
+    physics::{self, InWorld, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds, UserData, meters_to_world, to_b2, to_vec2},
+    player::{Equipment, Player},
+};
+
+// The points below are relative to the player's body, which faces right, in meters
+
+// Empty hands hold on to the first thing between the middle of the body and this point
+const HANDS_REACH: Vec2 = Vec2::new(0.3, 0.);
+// The drill works on the first thing between the middle of the body and this point
+const DRILL_REACH: Vec2 = Vec2::new(0.45, 0.);
+// How hard the drill pushes on what it is drilling, in newtons
+const DRILL_FORCE: f32 = 2.;
+
+// The EMP pushes away every body this close, in meters
+const EMP_RADIUS: f32 = 2.;
+// Speed it gives a body right next to it, in m/s. It gets weaker further out.
+const EMP_SPEED: f32 = 3.;
+// How long the ring of the EMP takes to reach its radius
+const EMP_RING_SECONDS: f32 = 0.3;
+
+const EFFECT_COLOR: Color = Color::srgb(0.4, 0.9, 1.);
+
+/// What draw_tool_effects shows, in bevy world units
+#[derive(Resource, Default)]
+struct ToolEffects {
+    /// Where the drill is drilling
+    drill_hit: Option<Vec2>,
+    /// Where the EMP went off, and how many seconds ago
+    blast: Option<(Vec2, f32)>,
+}
+
+/// A point relative to a body -> the world of the body
+fn from_body(body: &BodyPtr<UserData>, point: Vec2) -> B2vec2 {
+    body.borrow().get_world_point(to_b2(point))
+}
+
+/// Right trigger uses what is in the player's hands: the drill runs while it is held, the EMP goes off
+/// when it is pressed, and empty hands hold on to what is in front of them while it is held
+fn use_tool(
+    controller_input: Res<ControllerInput>,
+    mut worlds: NonSendMut<PhysicsWorlds>,
+    player: Single<(Entity, &mut Player, &InWorld, &Transform)>,
+    mut effects: ResMut<ToolEffects>,
+) {
+    let (entity, mut player, in_world, transform) = player.into_inner();
+    let world = worlds.get_mut(in_world.0);
+    let Some(body) = world.bodies.get(&entity).cloned() else {
+        return;
+    };
+
+    // Keeps trying for as long as the trigger is held, so the player can drift up to something and catch it
+    let hold = player.in_hands.is_none() && controller_input.use_held;
+    if hold && !world.is_holding(entity) {
+        // Read before the call, because the body can't stay borrowed while a joint is added to it
+        let from = body.borrow().get_position();
+        world.grab(entity, from, from_body(&body, HANDS_REACH));
+    } else if !hold && world.is_holding(entity) {
+        world.release(entity);
+    }
+
+    let active = match player.in_hands {
+        None => false,
+        Some(Equipment::Drill) => controller_input.use_held,
+        // Stays active until its animation has played, see animate_player
+        Some(Equipment::Emp) => {
+            if controller_input.use_pressed && !player.active {
+                emp_blast(world, &body);
+                effects.blast = Some((transform.translation.truncate(), 0.));
+            }
+            player.active || controller_input.use_pressed
+        }
+    };
+    if player.active != active {
+        player.active = active;
+    }
+}
+
+/// Pushes every dynamic body around `own` away from it
+fn emp_blast(world: &PhysicsWorld, own: &BodyPtr<UserData>) {
+    let center = to_vec2(own.borrow().get_world_center());
+    let bodies: Vec<_> = world.world.borrow().get_body_list().iter().collect();
+    for body in bodies {
+        if Rc::ptr_eq(&body, own) {
+            continue;
+        }
+        let mut body = body.borrow_mut();
+        if body.get_type() != B2bodyType::B2DynamicBody {
+            continue;
+        }
+        let offset = to_vec2(body.get_world_center()) - center;
+        let distance = offset.length();
+        if distance == 0. || distance >= EMP_RADIUS {
+            continue;
+        }
+        // Scaled by mass so light and heavy bodies get the same speed
+        let impulse = offset / distance * body.get_mass() * EMP_SPEED * (1. - distance / EMP_RADIUS);
+        body.apply_linear_impulse_to_center(to_b2(impulse), true);
+    }
+}
+
+/// Runs before each step, so the push of the drill is applied once per step
+fn drill(
+    worlds: NonSend<PhysicsWorlds>,
+    player: Single<(Entity, &Player, &InWorld)>,
+    mut effects: ResMut<ToolEffects>,
+) {
+    let (entity, player, in_world) = *player;
+    effects.drill_hit = None;
+    if player.in_hands != Some(Equipment::Drill) || !player.active {
+        return;
+    }
+    let world = worlds.get(in_world.0);
+    let Some(body) = world.bodies.get(&entity) else {
+        return;
+    };
+
+    let from = body.borrow().get_position();
+    let to = from_body(body, DRILL_REACH);
+    if let Some((target, point)) = world.ray_cast(entity, from, to) {
+        let direction = (to_vec2(to) - to_vec2(from)).normalize();
+        target.borrow_mut().apply_force(to_b2(direction * DRILL_FORCE), point, true);
+        effects.drill_hit = Some(meters_to_world(to_vec2(point)));
+    }
+}
+
+/// Placeholders until there is art: sparks where the drill hits and a ring where the EMP went off
+fn draw_tool_effects(time: Res<Time>, mut effects: ResMut<ToolEffects>, mut gizmos: Gizmos) {
+    if let Some(position) = effects.drill_hit {
+        // A new size every frame makes it flicker
+        gizmos.circle_2d(position, 4. + fastrand::f32() * 8., EFFECT_COLOR);
+    }
+
+    if let Some((position, seconds)) = &mut effects.blast {
+        *seconds += time.delta_secs();
+        let progress = *seconds / EMP_RING_SECONDS;
+        if progress < 1. {
+            gizmos.circle_2d(*position, EMP_RADIUS * PIXELS_PER_METER * progress, EFFECT_COLOR.with_alpha(1. - progress));
+        } else {
+            effects.blast = None;
+        }
+    }
+}
+
+pub struct ToolsPlugin;
+
+impl Plugin for ToolsPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<ToolEffects>()
+            .add_systems(FixedUpdate, drill.before(physics::step_physics))
+            .add_systems(Update, (use_tool, draw_tool_effects));
+    }
+}

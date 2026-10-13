@@ -1,0 +1,344 @@
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+use bevy::{camera::visibility::RenderLayers, prelude::*};
+use box2d_rs::{
+    b2_body::BodyPtr,
+    b2_contact::B2contactDynTrait,
+    b2_fixture::FixturePtr,
+    b2_joint::{B2JointDefEnum, B2jointPtr},
+    b2_math::B2vec2,
+    b2_world::{B2world, B2worldPtr},
+    b2_world_callbacks::B2contactListener,
+    b2rs_common::UserDataType,
+    joints::b2_revolute_joint::B2revoluteJointDef,
+};
+use serde_json::Value;
+
+use crate::interact::Action;
+
+use super::{
+    debug::{DebugDrawBuffer, attach_debug_draw},
+    rube::{RubeAction, RubeImage, create_body, interactables_json, json_f32, json_vec2, load_json, rube_image},
+    to_vec2,
+};
+
+/// Name of the world file the game starts in. Other worlds are named by the portals that lead into them.
+pub(crate) const DEEP_SPACE_NAME: &str = "deep-space";
+
+/// Every world is simulated all the time, but only one of them is shown.
+/// Worlds are created while the game runs, and several can come from the same RUBE file.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct WorldId(usize);
+
+impl WorldId {
+    pub(crate) const DEEP_SPACE: WorldId = WorldId(0);
+    /// 1 is skipped, see render_layers
+    const FIRST_CREATED: usize = 2;
+
+    /// Each world renders on its own layer, so a camera picks a world by picking a layer.
+    /// The id is the layer, and layer 1 is the HUD.
+    pub(crate) fn render_layers(self) -> RenderLayers {
+        RenderLayers::layer(self.0)
+    }
+}
+
+/// Which world an entity's body lives in. The body itself is in that world's `bodies`.
+#[derive(Component)]
+pub(crate) struct InWorld(pub(crate) WorldId);
+
+/// RUBE custom properties of a body
+#[derive(Default, Clone, Debug)]
+pub(crate) struct BodyData {
+    pub(crate) test_value: bool,
+}
+
+#[derive(Default, Clone)]
+pub(crate) struct UserData;
+impl UserDataType for UserData {
+    type Fixture = ();
+    type Body = BodyData;
+    type Joint = ();
+}
+
+/// Notes when two bodies that both have test_value set start touching
+#[derive(Default)]
+pub(crate) struct TestValueContactListener {
+    pub(crate) collided: bool,
+}
+
+impl B2contactListener<UserData> for TestValueContactListener {
+    fn begin_contact(&mut self, contact: &mut dyn B2contactDynTrait<UserData>) {
+        let contact = contact.get_base();
+        let has_test_value = |fixture: FixturePtr<UserData>| {
+            // Portal sensors stick out of their body and should not count as touching it
+            if fixture.borrow().is_sensor() {
+                return false;
+            }
+            let body = fixture.borrow().get_body();
+            let data = body.borrow().get_user_data();
+            data.is_some_and(|data| data.test_value)
+        };
+        if has_test_value(contact.get_fixture_a()) && has_test_value(contact.get_fixture_b()) {
+            self.collided = true;
+        }
+    }
+}
+
+/// A body named spawn_* in a world file. It marks a place and is not created as a body.
+pub(crate) struct Spawn {
+    pub(crate) name: String,
+    pub(crate) position: B2vec2,
+    pub(crate) angle: f32,
+}
+
+/// A circle the player can interact with.
+/// Authored in RUBE as a circle sensor fixture with one of the custom properties in RubeAction.
+pub(crate) struct InteractableDef {
+    /// Relative to the body the sensor is on
+    pub(crate) center: B2vec2,
+    pub(crate) radius: f32,
+    pub(crate) action: Action,
+}
+
+impl InteractableDef {
+    /// `portal` gives the world a portal leads to, from the name of its world file
+    fn new(circle: &Value, action: RubeAction, portal: impl FnOnce(&str) -> Option<WorldId>) -> Option<Self> {
+        Some(Self {
+            center: json_vec2(&circle["center"]),
+            radius: json_f32(&circle["radius"]),
+            action: match action {
+                RubeAction::Portal(name) => Action::Portal(portal(name)?),
+                RubeAction::Cargo => Action::Cargo,
+                RubeAction::Battery(charge) => Action::Battery(charge),
+                RubeAction::Terminal => Action::Terminal,
+            },
+        })
+    }
+}
+
+/// What load_prefab found in a RUBE file besides the body
+pub(crate) struct Prefab {
+    /// The image to draw the body with, if it has one
+    pub(crate) image: Option<RubeImage>,
+    /// A portal among them leads into a world of its own, which was created along with the body
+    pub(crate) interactables: Vec<InteractableDef>,
+}
+
+/// A joint that keeps an entity's body holding on to another body
+pub(crate) struct Grip {
+    joint: B2jointPtr<UserData>,
+    held: BodyPtr<UserData>,
+}
+
+pub(crate) struct PhysicsWorld {
+    /// The RUBE file it was made from, without folder and extension
+    pub(crate) name: String,
+    pub(crate) world: B2worldPtr<UserData>,
+    /// Bodies that drive an entity. BodyPtr is an Rc, so it can't be stored in a component.
+    pub(crate) bodies: HashMap<Entity, BodyPtr<UserData>>,
+    /// By the entity that is holding on
+    grips: HashMap<Entity, Grip>,
+    /// The interactables in the world file, with their centers in world meters. Emptied by spawn_world.
+    pub(crate) interactables: Vec<InteractableDef>,
+    /// Emptied by spawn_world
+    pub(crate) spawns: Vec<Spawn>,
+    /// Box around the positions of the bodies in the world file, in meters
+    pub(crate) area: Rect,
+    /// The image in the world file, drawn behind everything in this world
+    pub(crate) backdrop: Option<RubeImage>,
+    pub(crate) debug_draw: Rc<RefCell<DebugDrawBuffer>>,
+    velocity_iterations: i32,
+    position_iterations: i32,
+}
+
+impl PhysicsWorld {
+    /// Builds a world from a RUBE json export.
+    /// `outside` is the name and id of the world this one is entered from, which is where its portals lead.
+    fn load(name: &str, outside: Option<(&str, WorldId)>) -> Self {
+        let json = load_json(&format!("assets/{name}.json"));
+
+        let world = B2world::<UserData>::new(json_vec2(&json["gravity"]));
+        {
+            let mut world = world.borrow_mut();
+            world.set_allow_sleeping(json["allowSleep"].as_bool().unwrap_or(true));
+            world.set_auto_clear_forces(json["autoClearForces"].as_bool().unwrap_or(true));
+            world.set_warm_starting(json["warmStarting"].as_bool().unwrap_or(true));
+            world.set_continuous_physics(json["continuousPhysics"].as_bool().unwrap_or(true));
+            world.set_sub_stepping(json["subStepping"].as_bool().unwrap_or(false));
+        }
+
+        let mut interactables = Vec::new();
+        let mut spawns = Vec::new();
+        let mut area = Rect::EMPTY;
+        for body_json in json["body"].as_array().into_iter().flatten() {
+            let body_name = body_json["name"].as_str().unwrap_or_default();
+            if body_name.starts_with("spawn_") {
+                spawns.push(Spawn {
+                    name: body_name.to_owned(),
+                    position: json_vec2(&body_json["position"]),
+                    angle: json_f32(&body_json["angle"]),
+                });
+                continue;
+            }
+            let body = create_body(&world, body_json);
+            area = area.union_point(to_vec2(body.borrow().get_position()));
+            for (circle, action) in interactables_json(body_json) {
+                // A portal in a world file leads back out
+                let portal = |to_name: &str| match outside {
+                    Some((outside_name, outside)) if outside_name == to_name => Some(outside),
+                    _ => {
+                        warn!("{name} has a portal to {to_name}, which is not the world outside it");
+                        None
+                    }
+                };
+                if let Some(mut interactable) = InteractableDef::new(circle, action, portal) {
+                    // The bodies in a world file are assumed to stay where they are
+                    interactable.center = body.borrow().get_world_point(interactable.center);
+                    interactables.push(interactable);
+                }
+            }
+        }
+
+        let debug_draw = attach_debug_draw(&world);
+
+        Self {
+            name: name.to_owned(),
+            world,
+            bodies: HashMap::new(),
+            grips: HashMap::new(),
+            interactables,
+            spawns,
+            area,
+            backdrop: rube_image(&json),
+            debug_draw,
+            velocity_iterations: json["velocityIterations"].as_i64().unwrap_or(8) as i32,
+            position_iterations: json["positionIterations"].as_i64().unwrap_or(3) as i32,
+        }
+    }
+
+    /// Destroys the body of an entity. Must not be called during a step.
+    pub(crate) fn remove(&mut self, entity: Entity) {
+        if let Some(body) = self.bodies.remove(&entity) {
+            // Box2d destroys the joints of a body along with it
+            self.grips.retain(|holder, grip| *holder != entity && !Rc::ptr_eq(&grip.held, &body));
+            self.world.borrow_mut().destroy_body(body);
+        }
+    }
+
+    /// The first solid fixture on the way from one point to another, and where it is hit.
+    /// The body of `entity` is not in the way.
+    pub(crate) fn ray_cast(&self, entity: Entity, from: B2vec2, to: B2vec2) -> Option<(BodyPtr<UserData>, B2vec2)> {
+        let own = self.bodies.get(&entity);
+        let mut closest = None;
+        let callback = |fixture: FixturePtr<UserData>, point: B2vec2, _normal: B2vec2, fraction: f32| {
+            let body = fixture.borrow().get_body();
+            if fixture.borrow().is_sensor() || own.is_some_and(|own| Rc::ptr_eq(own, &body)) {
+                // Not in the way
+                return -1.;
+            }
+            closest = Some((body, point));
+            // Shortens the ray to here, so only closer fixtures are reported from now on
+            fraction
+        };
+        self.world.borrow().ray_cast(callback, from, to);
+        closest
+    }
+
+    pub(crate) fn is_holding(&self, entity: Entity) -> bool {
+        self.grips.contains_key(&entity)
+    }
+
+    /// Makes the body of `entity` hold on to the first thing on the way from one point to another.
+    /// It can still turn around the point it holds on to.
+    pub(crate) fn grab(&mut self, entity: Entity, from: B2vec2, to: B2vec2) {
+        let Some(body) = self.bodies.get(&entity).cloned() else {
+            return;
+        };
+        let Some((held, point)) = self.ray_cast(entity, from, to) else {
+            return;
+        };
+        let mut joint_def = B2revoluteJointDef::default();
+        joint_def.initialize(body, held.clone(), point);
+        // Without this the body could swing straight through what it holds on to
+        joint_def.base.collide_connected = true;
+        let joint = self.world.borrow_mut().create_joint(&B2JointDefEnum::RevoluteJoint(joint_def));
+        self.grips.insert(entity, Grip { joint, held });
+    }
+
+    /// Must not be called during a step
+    pub(crate) fn release(&mut self, entity: Entity) {
+        if let Some(grip) = self.grips.remove(&entity) {
+            self.world.borrow_mut().destroy_joint(grip.joint);
+        }
+    }
+
+    pub(crate) fn step(&self, dt: f32) {
+        self.world.borrow_mut().step(dt, self.velocity_iterations, self.position_iterations);
+    }
+}
+
+/// All box2d worlds. box2d-rs is built on Rc<RefCell>, so this has to be a non-send resource.
+pub(crate) struct PhysicsWorlds {
+    pub(crate) worlds: HashMap<WorldId, PhysicsWorld>,
+    next_id: usize,
+    pub(crate) test_value_contacts: Rc<RefCell<TestValueContactListener>>,
+}
+
+impl PhysicsWorlds {
+    /// Only deep space exists at the start, the other worlds are created by the things spawned in it
+    pub(crate) fn load() -> Self {
+        let deep_space = PhysicsWorld::load(DEEP_SPACE_NAME, None);
+
+        let test_value_contacts = Rc::new(RefCell::new(TestValueContactListener::default()));
+        deep_space.world.borrow_mut().set_contact_listener(test_value_contacts.clone());
+
+        Self {
+            worlds: HashMap::from([(WorldId::DEEP_SPACE, deep_space)]),
+            next_id: WorldId::FIRST_CREATED,
+            test_value_contacts,
+        }
+    }
+
+    pub(crate) fn get(&self, id: WorldId) -> &PhysicsWorld {
+        &self.worlds[&id]
+    }
+
+    pub(crate) fn get_mut(&mut self, id: WorldId) -> &mut PhysicsWorld {
+        self.worlds.get_mut(&id).expect("worlds are never removed")
+    }
+
+    /// Creates a new world from the RUBE file with this name, entered from the world `outside`
+    fn create_inside(&mut self, name: &str, outside: WorldId) -> WorldId {
+        let world = PhysicsWorld::load(name, Some((&self.get(outside).name, outside)));
+        let id = WorldId(self.next_id);
+        self.next_id += 1;
+        self.worlds.insert(id, world);
+        id
+    }
+
+    /// Adds the body of a RUBE file to a world, as the body of `entity`. Prefabs are authored around the origin.
+    /// A portal on the body gets a new world of its own to lead into, made from the file it names.
+    pub(crate) fn load_prefab(
+        &mut self,
+        id: WorldId,
+        entity: Entity,
+        path: &str,
+        position: B2vec2,
+        angle: f32,
+    ) -> Option<Prefab> {
+        let json = load_json(path);
+        let image = rube_image(&json);
+        let body_json = json["body"].get(0)?;
+        let interactables = interactables_json(body_json)
+            .filter_map(|(circle, action)| {
+                InteractableDef::new(circle, action, |name| Some(self.create_inside(name, id)))
+            })
+            .collect();
+
+        let world = self.get_mut(id);
+        let body = create_body(&world.world, body_json);
+        body.borrow_mut().set_transform(position, angle);
+        world.bodies.insert(entity, body);
+        Some(Prefab { image, interactables })
+    }
+}

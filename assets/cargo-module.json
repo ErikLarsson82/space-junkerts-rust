@@ -25,17 +25,17 @@
 					{
 						"center" : 
 						{
-							"x" : -0.4098360538482666,
-							"y" : 0
+							"x" : -0.2252252101898193,
+							"y" : -0.2288564145565033
 						},
-						"radius" : 0.2600217461585999
+						"radius" : 0.1435372978448868
 					},
 					"customProperties" : 
 					[
 						
 						{
 							"name" : "portal_to",
-							"string" : "cargo-module-interior"
+							"string" : "cargo-module-layout"
 						}
 					],
 					"friction" : 0.2,
@@ -46,7 +46,7 @@
 				{
 					"density" : 4,
 					"friction" : 0.2,
-					"name" : "fixture0",
+					"name" : "cargo-module-fixture",
 					"polygon" : 
 					{
 						"vertices" : 
@@ -72,7 +72,7 @@
 			"linearVelocity" : 0,
 			"massData-I" : 0.2990227639675140,
 			"massData-mass" : 2.678907632827759,
-			"name" : "cargo-bay-body",
+			"name" : "cargo-module-body",
 			"position" : 0,
 			"type" : 2
 		}
@@ -134,7 +134,7 @@
 				"y" : [ -0.5, -0.5, 0.5, 0.5 ]
 			},
 			"file" : "1x/cargo-module.png",
-			"filter" : 1,
+			"filter" : 0,
 			"glDrawElements" : [ 0, 1, 2, 2, 3, 0 ],
 			"glTexCoordPointer" : [ 0.0, 0.0, 1, 0.0, 1, 1, 0.0, 1 ],
 			"glVertexPointer" : [ -0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5 ],

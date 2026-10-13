@@ -42,10 +42,38 @@
   [
     
     {
+      "class" : "fixture",
+      "displayName" : "battery",
+      "name" : "battery",
+      "type" : "int"
+    },
+    
+    {
+      "class" : "fixture",
+      "displayName" : "portal_to",
+      "name" : "portal_to",
+      "type" : "string"
+    },
+    
+    {
       "class" : "body",
       "displayName" : "portal_to",
       "name" : "portal_to",
       "type" : "string"
+    },
+    
+    {
+      "class" : "fixture",
+      "displayName" : "terminal",
+      "name" : "terminal",
+      "type" : "bool"
+    },
+    
+    {
+      "class" : "fixture",
+      "displayName" : "cargo",
+      "name" : "cargo",
+      "type" : "bool"
     }
   ],
   "metaworld" : 
@@ -306,6 +334,37 @@
           {
             "density" : 1,
             "friction" : 0.2,
+            "id" : 6,
+            "name" : "wall_fixture",
+            "shapes" : 
+            [
+              
+              {
+                "type" : "polygon"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : 
+              [
+                -2.407408714294434,
+                -1.896172285079956,
+                -1.896172285079956,
+                -2.407408714294434
+              ],
+              "y" : 
+              [
+                1.410255789756775,
+                1.410255789756775,
+                1.949648022651672,
+                1.949648022651672
+              ]
+            }
+          },
+          
+          {
+            "density" : 1,
+            "friction" : 0.2,
             "id" : 9,
             "name" : "wall_fixture",
             "shapes" : 
@@ -398,18 +457,74 @@
         "angle" : 0,
         "angularVelocity" : 0,
         "awake" : true,
-        "customProperties" : 
-        [
-          
-          {
-            "name" : "portal_to",
-            "string" : "deep-space"
-          }
-        ],
         "fixture" : 
         [
           
           {
+            "customProperties" : 
+            [
+              
+              {
+                "int" : 100,
+                "name" : "battery"
+              }
+            ],
+            "density" : 1,
+            "friction" : 0.2,
+            "id" : 7,
+            "name" : "battery_fixture",
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.3313961923122406,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ 1.146365046501160 ],
+              "y" : [ -3.157313585281372 ]
+            }
+          },
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
+                "bool" : true,
+                "name" : "cargo"
+              }
+            ],
+            "density" : 1,
+            "friction" : 0.2,
+            "id" : 8,
+            "name" : "cargo_fixture",
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.2619006335735321,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ 3.048919677734375 ],
+              "y" : [ -0.1273190975189209 ]
+            }
+          },
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
+                "name" : "portal_to",
+                "string" : "deep-space"
+              }
+            ],
             "density" : 1,
             "friction" : 0.2,
             "id" : 11,
@@ -419,24 +534,80 @@
             [
               
               {
-                "radius" : 0.4328689277172089,
+                "radius" : 0.1830663681030273,
                 "type" : "circle"
               }
             ],
             "vertices" : 
             {
-              "x" : [ -1.393018960952759 ],
-              "y" : [ 0.1077245026826859 ]
+              "x" : [ 0.001181244850158691 ],
+              "y" : [ -0.003006219863891602 ]
+            }
+          },
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
+                "bool" : true,
+                "name" : "cargo"
+              }
+            ],
+            "density" : 1,
+            "friction" : 0.2,
+            "id" : 12,
+            "name" : "cargo_fixture",
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.2619006335735321,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ 3.053952932357788 ],
+              "y" : [ -0.8621683120727539 ]
+            }
+          },
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
+                "bool" : true,
+                "name" : "terminal"
+              }
+            ],
+            "density" : 1,
+            "friction" : 0.2,
+            "id" : 13,
+            "name" : "fixture0",
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.1325398087501526,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ 3.446543693542480 ],
+              "y" : [ -2.976118087768555 ]
             }
           }
         ],
         "id" : 11,
         "linearVelocity" : 0,
-        "name" : "portal_body",
+        "name" : "extra_stuff",
         "position" : 
         {
-          "x" : -0.03905981406569481,
-          "y" : 0.04175360873341560
+          "x" : -1.216831564903259,
+          "y" : 1.632249116897583
         },
         "type" : "static"
       }
@@ -451,7 +622,7 @@
           "x" : 0.4439405202865601,
           "y" : 7.450580596923828e-09
         },
-        "file" : "../assets/1x/cargo-module-interior.png",
+        "file" : "../assets/1x/cargo-module-layout.png",
         "filter" : 0,
         "flip" : false,
         "id" : 1,
