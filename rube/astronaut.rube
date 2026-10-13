@@ -38,6 +38,16 @@
       "bitplane32"
     ]
   },
+  "customPropertyDefs" : 
+  [
+    
+    {
+      "class" : "image",
+      "displayName" : "unused",
+      "name" : "unused",
+      "type" : "bool"
+    }
+  ],
   "metaworld" : 
   {
     "allowSleep" : true,
@@ -152,7 +162,15 @@
       {
         "aspectScale" : 1,
         "center" : 0,
-        "file" : "../assets/1x/astronaut.png",
+        "customProperties" : 
+        [
+          
+          {
+            "bool" : true,
+            "name" : "unused"
+          }
+        ],
+        "file" : "../assets/1x/astronaut-idle.png",
         "filter" : 0,
         "flip" : false,
         "id" : 1,

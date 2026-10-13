@@ -8,6 +8,11 @@ struct ControllerInput {
     rotation: f32,
     zoom: f32
 }
+#[derive(Resource)]
+struct ZoomEnabled {
+    enabled: bool
+}
+
 const STICK_DEADZONE: f32 = 0.2;
 const ZOOM_SPEED: f32 = 1.4;
 const ZOOM_MIN: f32 = 0.01;
@@ -18,13 +23,32 @@ const NATIVE: Vec2 = Vec2::new(2560., 1440.);
 // Angle from "right" to the direction the astronaut faces in the sprite art (0 = drawn facing right)
 // const MINIMAP_FACING_OFFSET: f32 = 0.; // TODO: decide
 
-#[derive(Component)] struct Player;
+#[derive(Clone, Copy, PartialEq)]
+enum Equipment {
+    Drill,
+    Emp,
+}
+
+/// Its sprite is chosen by update_player_sprite
+#[derive(Component)]
+#[require(Sprite)]
+struct Player {
+    in_hands: Option<Equipment>
+}
 #[derive(Component)] struct CameraMarker;
 #[derive(Component)] struct MiniCam;
 
+#[derive(Resource)]
+struct PlayerSprites {
+    idle: Handle<Image>,
+    drill: Handle<Image>,
+    emp: Handle<Image>,
+}
+
 fn main() {
     App::new()
-        .insert_resource(ControllerInput { movement: Vec2 { x: 0.1, y: 0. }, rotation: 0., zoom: 1. })
+        .insert_resource(ControllerInput { movement: Vec2 { x: 0.1, y: 0. }, rotation: 0., zoom: 0. })
+        .insert_resource(ZoomEnabled { enabled: false })
         .add_plugins(DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
@@ -41,6 +65,9 @@ fn main() {
             minimap_follow_player.after(physics::sync_bodies),
             handle_zoom,
             toggle_fullscreen,
+            toggle_equipment,
+            toggle_zoom,
+            update_player_sprite.after(toggle_equipment),
             on_resize_system,
             read_gamepad
         ))
@@ -86,6 +113,12 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
         MiniCam,
     ));
 
+    commands.insert_resource(PlayerSprites {
+        idle: asset_server.load("4x/astronaut-idle.png"),
+        drill: asset_server.load("4x/astronaut-drill-idle.png"),
+        emp: asset_server.load("4x/astronaut-emp-idle.png"),
+    });
+
     // HUD
     commands.spawn((
         Sprite::from_image(
@@ -111,7 +144,7 @@ fn minimap_viewport() -> Viewport {
     }
 }
 
-fn read_gamepad(gamepads: Query<&Gamepad>, mut controller_input: ResMut<ControllerInput>) {
+fn read_gamepad(gamepads: Query<&Gamepad>, mut controller_input: ResMut<ControllerInput>, zoom: Res<ZoomEnabled>) {
     for gamepad in &gamepads {
         let mut left_stick = gamepad.left_stick();
         if left_stick.length() < STICK_DEADZONE {
@@ -127,7 +160,9 @@ fn read_gamepad(gamepads: Query<&Gamepad>, mut controller_input: ResMut<Controll
             right_stick = Vec2::ZERO;
         }
         controller_input.rotation = right_stick.x;
-        controller_input.zoom = right_stick.y;
+        if zoom.enabled {
+            controller_input.zoom = right_stick.y;
+        }
     }
 }
 
@@ -141,7 +176,6 @@ fn handle_zoom(
         let factor = (-controller_input.zoom * ZOOM_SPEED * time.delta_secs()).exp();
         let scale = (ortho.scale * factor).clamp(ZOOM_MIN, ZOOM_MAX);
         ortho.scale = scale;
-        info!("Zoom factor {scale}")
     }
 }
 
@@ -175,6 +209,38 @@ fn toggle_fullscreen(
         WindowMode::Windowed => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
         _ => WindowMode::Windowed,
     };
+}
+
+fn toggle_zoom(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut zoom: ResMut<ZoomEnabled>,
+) {
+    if !keys.just_pressed(KeyCode::KeyZ) {
+        return;
+    }
+    zoom.enabled = !zoom.enabled
+}
+
+fn toggle_equipment(keys: Res<ButtonInput<KeyCode>>, mut player: Single<&mut Player>) {
+    if !keys.just_pressed(KeyCode::KeyE) {
+        return;
+    }
+    player.in_hands = match player.in_hands {
+        None => Some(Equipment::Drill),
+        Some(Equipment::Drill) => Some(Equipment::Emp),
+        Some(Equipment::Emp) => None,
+    };
+}
+
+/// Runs when the player is spawned and whenever it is changed, so the sprite always shows what is in its hands
+fn update_player_sprite(sprites: Res<PlayerSprites>, mut players: Query<(&Player, &mut Sprite), Changed<Player>>) {
+    for (player, mut sprite) in &mut players {
+        sprite.image = match player.in_hands {
+            None => sprites.idle.clone(),
+            Some(Equipment::Drill) => sprites.drill.clone(),
+            Some(Equipment::Emp) => sprites.emp.clone(),
+        };
+    }
 }
 
 /// Pixel on the 4x Aseprite canvas (top-left origin, Y down) -> world translation

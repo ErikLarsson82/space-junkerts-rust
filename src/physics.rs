@@ -14,7 +14,7 @@ use box2d_rs::{
 };
 use serde_json::Value;
 
-use crate::{CameraMarker, ControllerInput, MiniCam, NATIVE, Player, native_to_world};
+use crate::{CameraMarker, ControllerInput, MiniCam, NATIVE, Player, Equipment, native_to_world};
 
 const ASTEROID_PATH: &str = "assets/asteroid.json";
 const SHIP_ALPHA_PATH: &str = "assets/ship-alpha.json";
@@ -403,7 +403,7 @@ impl PhysicsWorlds {
 
     /// Adds the body of a RUBE file to a world, as the body of `entity`. Prefabs are authored around the origin.
     /// A portal on the body gets a new world of its own to lead into, made from the file it names.
-    /// Returns the image to draw the body with, and the world inside it.
+    /// Returns the image to draw the body with, if it has one, and the world inside it.
     fn load_prefab(
         &mut self,
         id: WorldId,
@@ -411,9 +411,9 @@ impl PhysicsWorlds {
         path: &str,
         position: B2vec2,
         angle: f32,
-    ) -> Option<(RubeImage, Option<WorldId>)> {
+    ) -> Option<(Option<RubeImage>, Option<WorldId>)> {
         let json = load_json(path);
-        let image = rube_image(&json)?;
+        let image = rube_image(&json);
         let body_json = json["body"].get(0)?;
         let portal = portal_json(body_json).map(|(circle, name)| (circle, self.create_inside(name, id)));
 
@@ -492,9 +492,13 @@ fn load_json(path: &str) -> Value {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-/// The first image of a RUBE file
+/// The first image of a RUBE file.
+/// An image with the custom property `unused` is only a reference in RUBE, and is drawn some other way.
 fn rube_image(json: &Value) -> Option<RubeImage> {
     let image = json["image"].get(0)?;
+    if json_custom_bool(image, "unused") {
+        return None;
+    }
     let corners = &image["corners"];
     // RUBE is set up with the 1x art, the game draws the 4x art
     let file = image["file"].as_str()?.replace("1x/", "4x/");
@@ -533,9 +537,9 @@ fn json_custom_property<'a>(owner: &'a Value, name: &str) -> Option<&'a Value> {
     owner["customProperties"].as_array().into_iter().flatten().find(|property| property["name"] == name)
 }
 
-/// Value of a RUBE custom bool property, false if the body does not have it
-fn json_custom_bool(body: &Value, name: &str) -> bool {
-    json_custom_property(body, name).and_then(|property| property["bool"].as_bool()).unwrap_or(false)
+/// Value of a RUBE custom bool property, false if the body or image does not have it
+fn json_custom_bool(owner: &Value, name: &str) -> bool {
+    json_custom_property(owner, name).and_then(|property| property["bool"].as_bool()).unwrap_or(false)
 }
 
 /// Value of a RUBE custom string property of a body or fixture
@@ -598,7 +602,7 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
         let Spawn { position, angle, .. } = spawn;
         match spawn.name.as_str() {
             "spawn_player" => {
-                let player = spawn_prefab(commands, asset_server, worlds, id, ASTRONAUT_PATH, position, angle, Player);
+                let player = spawn_prefab(commands, asset_server, worlds, id, ASTRONAUT_PATH, position, angle, Player { in_hands: Some(Equipment::Drill) });
                 // Drawn in front of the other prefabs
                 if let Some(player) = player {
                     commands.entity(player).insert(Transform::from_xyz(0., 0., 2.));
@@ -631,17 +635,19 @@ fn spawn_prefab(
 ) -> Option<Entity> {
     let entity = commands.spawn_empty().id();
     let Some((image, inside)) = worlds.load_prefab(id, entity, path, position, angle) else {
-        warn!("{path} needs a body and an image");
+        warn!("{path} needs a body");
         commands.entity(entity).despawn();
         return None;
     };
     commands.entity(entity).insert((
-        image_sprite(asset_server, &image),
         Transform::from_xyz(0., 0., 1.),
         InWorld(id),
         id.render_layers(),
         marker,
     ));
+    if let Some(image) = image {
+        commands.entity(entity).insert(image_sprite(asset_server, &image));
+    }
     if let Some(inside) = inside {
         spawn_world(commands, asset_server, worlds, inside);
     }
@@ -701,18 +707,15 @@ fn step_physics(
     }
 }
 
-/// West button (X / square) or E moves the player through the portal it is standing in
+/// West button (X / square) moves the player through the portal it is standing in
 fn use_portal(
     mut commands: Commands,
-    keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
     mut worlds: NonSendMut<PhysicsWorlds>,
     player: Single<(Entity, &mut InWorld), With<Player>>,
     mut viewed: ResMut<ViewedWorld>,
 ) {
-    let pressed = keys.just_pressed(KeyCode::KeyE)
-        || gamepads.iter().any(|gamepad| gamepad.just_pressed(GamepadButton::West));
-    if !pressed {
+    if !gamepads.iter().any(|gamepad| gamepad.just_pressed(GamepadButton::West)) {
         return;
     }
 
@@ -733,7 +736,7 @@ fn use_portal(
     let angle = worlds.get(from).bodies[&entity].borrow().get_angle();
     worlds.get_mut(from).remove(entity);
     if worlds.load_prefab(to, entity, ASTRONAUT_PATH, position, angle).is_none() {
-        warn!("{ASTRONAUT_PATH} needs a body and an image");
+        warn!("{ASTRONAUT_PATH} needs a body");
         return;
     }
     worlds.get(to).bodies[&entity].borrow_mut().set_linear_velocity(velocity);
