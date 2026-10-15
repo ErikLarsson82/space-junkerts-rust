@@ -1,4 +1,4 @@
-use bevy::{camera::visibility::RenderLayers, prelude::*, sprite::Anchor, window::{PrimaryWindow, WindowMode, WindowResized, WindowResolution}};
+use bevy::{camera::visibility::RenderLayers, input::InputSystems, prelude::*, sprite::Anchor, window::{PrimaryWindow, WindowMode, WindowResized, WindowResolution}};
 
 mod camera;
 mod interact;
@@ -20,8 +20,10 @@ struct ControllerInput {
     use_pressed: bool,
     /// 1 for the one frame D-pad down was pressed, -1 for D-pad up
     menu_move: i32,
-    /// True for the one frame West (X / square) was pressed
+    /// True for the one frame South (A / cross) was pressed
     menu_select: bool,
+    /// True for the one frame East (B / circle) was pressed
+    menu_back: bool,
     zoom: f32
 }
 
@@ -33,7 +35,7 @@ const HUD_WIDTH: f32 = 640.;
 
 fn main() {
     App::new()
-        .insert_resource(ControllerInput { movement: Vec2 { x: 0.1, y: 0. }, aim: Vec2::ZERO, interact: false, use_held: false, use_pressed: false, menu_move: 0, menu_select: false, zoom: 0. })
+        .insert_resource(ControllerInput { movement: Vec2 { x: 0.1, y: 0. }, aim: Vec2::ZERO, interact: false, use_held: false, use_pressed: false, menu_move: 0, menu_select: false, menu_back: false, zoom: 0. })
         .add_plugins(DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
@@ -46,10 +48,11 @@ fn main() {
                 }),)
         .add_plugins((physics::PhysicsPlugin, player::PlayerPlugin, camera::CameraPlugin, interact::InteractPlugin, tools::ToolsPlugin, terminal::TerminalScreenPlugin))
         .add_systems(Startup, spawn_hud)
+        // Before Update, so every system in Update sees the buttons pressed in this frame, and only in this frame
+        .add_systems(PreUpdate, read_gamepad.after(InputSystems))
         .add_systems(Update, (
             toggle_fullscreen,
             on_resize_system,
-            read_gamepad
         ))
         .run();
 }
@@ -75,7 +78,8 @@ fn read_gamepad(
 ) {
     let just_pressed = |button| gamepads.iter().any(|gamepad| gamepad.just_pressed(button));
     controller_input.menu_move = just_pressed(GamepadButton::DPadDown) as i32 - just_pressed(GamepadButton::DPadUp) as i32;
-    controller_input.menu_select = just_pressed(GamepadButton::West);
+    controller_input.menu_select = just_pressed(GamepadButton::South);
+    controller_input.menu_back = just_pressed(GamepadButton::East);
 
     // While the terminal is open the controller works its menu, and the player gets no input
     if terminal.open {

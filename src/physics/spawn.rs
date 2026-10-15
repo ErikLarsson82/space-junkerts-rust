@@ -62,7 +62,7 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
         let Spawn { position, angle, .. } = spawn;
         match spawn.name.as_str() {
             "spawn_player" => {
-                let player = spawn_prefab(commands, asset_server, worlds, id, ASTRONAUT_PATH, position, angle, Player { in_hands: Some(Equipment::Drill), active: false });
+                let player = spawn_prefab(commands, asset_server, worlds, id, ASTRONAUT_PATH, position, angle, Player { in_hands: Some(Equipment::Drill), active: false, power: 0 });
                 // Drawn in front of the other prefabs
                 if let Some(player) = player {
                     commands.entity(player).insert(Transform::from_xyz(0., 0., 2.));

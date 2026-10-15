@@ -10,7 +10,7 @@ use box2d_rs::{
     b2_world::B2worldPtr,
 };
 
-use crate::camera::ViewedWorld;
+use crate::{camera::ViewedWorld, terminal::terminal_is_open};
 
 use super::{
     PIXELS_PER_METER, meters_to_world, to_b2, to_vec2,
@@ -145,7 +145,8 @@ impl Plugin for DebugPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PhysicsDebug>()
             .add_systems(Update, (
-                impulse_random_body,
+                // South chooses in the terminal menu
+                impulse_random_body.run_if(not(terminal_is_open)),
                 toggle_physics_debug,
                 draw_debug.run_if(resource_equals(PhysicsDebug(true))),
             ));

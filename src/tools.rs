@@ -69,6 +69,7 @@ fn use_tool(
 
     let active = match player.in_hands {
         None => false,
+        Some(Equipment::Battery) => false,
         Some(Equipment::Drill) => controller_input.use_held,
         // Stays active until its animation has played, see animate_player
         Some(Equipment::Emp) => {

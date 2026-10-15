@@ -28,6 +28,7 @@ const FRAME_SECONDS: f32 = 0.1;
 pub(crate) enum Equipment {
     Drill,
     Emp,
+    Battery
 }
 
 /// Its sprite is chosen by animate_player
@@ -37,6 +38,7 @@ pub(crate) struct Player {
     pub(crate) in_hands: Option<Equipment>,
     /// What is in its hands is being used, see use_tool
     pub(crate) active: bool,
+    pub(crate) power: u8,
 }
 
 /// A row of animation frames in one image
@@ -51,6 +53,7 @@ struct PlayerSprites {
     idle: Handle<Image>,
     drill: Handle<Image>,
     emp: Handle<Image>,
+    battery: Handle<Image>,
     drill_active: SpriteSheet,
     emp_active: SpriteSheet,
 }
@@ -72,6 +75,7 @@ fn load_player_sprites(
         idle: asset_server.load("4x/astronaut-idle.png"),
         drill: asset_server.load("4x/astronaut-drill-idle.png"),
         emp: asset_server.load("4x/astronaut-emp-idle.png"),
+        battery: asset_server.load("4x/astronaut-battery-power.png"),
         drill_active,
         emp_active,
     });
@@ -113,7 +117,8 @@ fn toggle_equipment(keys: Res<ButtonInput<KeyCode>>, mut player: Single<&mut Pla
     player.in_hands = match player.in_hands {
         None => Some(Equipment::Drill),
         Some(Equipment::Drill) => Some(Equipment::Emp),
-        Some(Equipment::Emp) => None,
+        Some(Equipment::Emp) => Some(Equipment::Battery),
+        Some(Equipment::Battery) => None,
     };
     player.active = false;
 }
@@ -149,10 +154,11 @@ fn animate_player(
     if player.is_changed() {
         let (image, sheet) = match (player.in_hands, player.active) {
             (None, _) => (&sprites.idle, None),
+            (Some(Equipment::Battery), _) => (&sprites.battery, None),
             (Some(Equipment::Drill), false) => (&sprites.drill, None),
             (Some(Equipment::Emp), false) => (&sprites.emp, None),
             (Some(Equipment::Drill), true) => (&sprites.drill_active.image, Some(&sprites.drill_active)),
-            (Some(Equipment::Emp), true) => (&sprites.emp_active.image, Some(&sprites.emp_active)),
+            (Some(Equipment::Emp), true) => (&sprites.emp_active.image, Some(&sprites.emp_active)),            
         };
         sprite.image = image.clone();
         sprite.texture_atlas = sheet.map(|sheet| TextureAtlas { layout: sheet.layout.clone(), index: 0 });

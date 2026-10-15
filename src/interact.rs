@@ -64,6 +64,10 @@ impl Action {
     }
 }
 
+/// The charge of an on-board battery, which starts at what its RUBE file says
+#[derive(Component)]
+pub(crate) struct BatteryCharge(pub(crate) u8);
+
 /// Plays the frames of a sprite's sheet over and over
 #[derive(Component)]
 struct Animation {
@@ -150,6 +154,9 @@ pub(crate) fn spawn_interactable(
         id.render_layers(),
     )).id();
 
+    if let Action::Battery(charge) = def.action {
+        commands.entity(entity).insert(BatteryCharge(charge.clamp(0, 100) as u8));
+    }
     if let Some((frame_size, frames)) = def.action.sprite_sheet() {
         let layout = asset_server.add(TextureAtlasLayout::from_grid(frame_size, frames, 1, None, None));
         commands.entity(entity).insert((
@@ -285,7 +292,7 @@ pub(crate) fn interact(
     if !controller_input.interact {
         return;
     }
-    let Some((interactable, ..)) = focus.0.and_then(|focused| interactables.get(focused).ok()) else {
+    let Some((target, (interactable, ..))) = focus.0.and_then(|focused| Some((focused, interactables.get(focused).ok()?))) else {
         return;
     };
 
@@ -324,8 +331,8 @@ pub(crate) fn interact(
             focus.0 = None;
         }
         Action::Cargo => info!("The player interacted with cargo"),
-        Action::Battery(charge) => info!("The player interacted with a battery, which has a charge of {charge}"),
-        Action::Terminal => terminal.open(),
+        Action::Battery(_) => terminal.open_battery(target),
+        Action::Terminal => terminal.open_terminal(),
     }
 }
 
