@@ -102,7 +102,6 @@ fn place_schematics(
                     // Drawn where it was placed from its first frame, as the bodies were synced before this
                     commands.entity(site).insert(transform.with_translation(transform.translation.with_z(SITE_Z)));
                     player.in_hands = None;
-                    player.schematic = false;
                 }
             }
             placing.showing = false;

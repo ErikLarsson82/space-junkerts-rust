@@ -1,0 +1,283 @@
+//! The cargo spots in modules hold equipment. Interacting with one shows what it holds on the player's minimap,
+//! where the player swaps what is in its hands with what is in a slot.
+
+use bevy::prelude::*;
+
+use crate::{
+    ControllerInput,
+    camera::MINIMAP_SIZE,
+    interact,
+    player::{Equipment, Player, PlayerParts},
+};
+
+const GRID_SPRITE: &str = "4x/inventory-ui.png";
+const SELECTED_SPRITE: &str = "4x/inventory-ui-selected.png";
+
+const COLUMNS: usize = 4;
+const ROWS: usize = 2;
+const SLOTS: usize = COLUMNS * ROWS;
+
+// The grid art in pixels: a border round the squares and between them
+const GRID_SIZE: Vec2 = Vec2::new(308., 156.);
+const GRID_BORDER: f32 = 4.;
+const SQUARE_SIZE: f32 = 72.;
+// From the top of the minimap, in pixels
+const HELP_TEXT_TOP: f32 = 62.;
+const GRID_TOP: f32 = 114.;
+
+const HELP_TEXT_SIZE: f32 = 28.;
+const HELP_TEXT_COLOR: Color = Color::srgb(0.6, 0.8, 0.2);
+// Covers the minimap while the inventory is open
+const BACKGROUND_COLOR: Color = Color::srgba(0.03, 0.08, 0.03, 0.9);
+
+/// What a cargo spot holds, slot by slot from the top left, row by row
+#[derive(Component, Default)]
+pub(crate) struct CargoInventory([Option<Equipment>; SLOTS]);
+
+/// A player's view of the inventory of a cargo spot, over its minimap.
+/// While it is open the controller works it instead of the player.
+#[derive(Component, Default)]
+pub(crate) struct InventoryScreen {
+    /// The cargo interactable whose inventory is open, with a CargoInventory
+    cargo: Option<Entity>,
+    /// Index in the slots
+    selected: usize,
+}
+
+impl InventoryScreen {
+    /// Opens the inventory of a cargo spot, with the top left square selected
+    pub(crate) fn open(&mut self, cargo: Entity) {
+        *self = Self { cargo: Some(cargo), selected: 0 };
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.cargo.is_some()
+    }
+}
+
+/// The ui of a player's inventory screen, hidden while it is closed
+#[derive(Component)]
+struct InventoryUi {
+    root: Entity,
+    /// The name of what is in the selected slot, above the grid
+    help_text: Entity,
+    /// The art of what is in each slot
+    items: [Entity; SLOTS],
+    /// The frame round the selected square
+    selection: Entity,
+}
+
+#[derive(Resource)]
+struct ItemSprites {
+    drill: Handle<Image>,
+    schematic: Handle<Image>,
+}
+
+impl ItemSprites {
+    /// The art of equipment in a slot, if it has some yet
+    fn of(&self, equipment: Equipment) -> Option<&Handle<Image>> {
+        match equipment {
+            Equipment::Drill => Some(&self.drill),
+            Equipment::Schematic => Some(&self.schematic),
+            Equipment::Emp | Equipment::Battery => None,
+        }
+    }
+}
+
+/// The name of equipment in the help text
+fn item_name(equipment: Equipment) -> &'static str {
+    match equipment {
+        Equipment::Drill => "Handheld drill",
+        Equipment::Schematic => "Cargo module schematic",
+        Equipment::Emp => "EMP",
+        Equipment::Battery => "Battery",
+    }
+}
+
+fn load_item_sprites(mut commands: Commands, asset_server: Res<AssetServer>) {
+    commands.insert_resource(ItemSprites {
+        drill: asset_server.load("4x/inventory/handheld_drill.png"),
+        schematic: asset_server.load("4x/inventory/schematic-cargo-module.png"),
+    });
+}
+
+/// The starting cargo module has the equipment in one of its cargo spots. Modules built later start out empty.
+/// After Startup, so the cargo spots of the modules spawned with deep space are there.
+fn stock_starting_cargo(mut cargos: Query<(Entity, &mut CargoInventory)>) {
+    let Some((_, mut inventory)) = cargos.iter_mut().min_by_key(|(entity, _)| *entity) else {
+        warn!("There is no cargo spot to put the starting equipment in");
+        return;
+    };
+    inventory.0[0] = Some(Equipment::Drill);
+    inventory.0[1] = Some(Equipment::Schematic);
+}
+
+/// Part of the whole, as a percentage. The ui is laid out in percentages so it follows the size of the minimap.
+fn percent(part: f32, whole: f32) -> Val {
+    Val::Percent(part / whole * 100.)
+}
+
+/// The node of a square in the grid
+fn square_node(slot: usize) -> Node {
+    let column = (slot % COLUMNS) as f32;
+    let row = (slot / COLUMNS) as f32;
+    Node {
+        position_type: PositionType::Absolute,
+        left: percent(GRID_BORDER + column * (SQUARE_SIZE + GRID_BORDER), GRID_SIZE.x),
+        top: percent(GRID_BORDER + row * (SQUARE_SIZE + GRID_BORDER), GRID_SIZE.y),
+        width: percent(SQUARE_SIZE, GRID_SIZE.x),
+        height: percent(SQUARE_SIZE, GRID_SIZE.y),
+        ..default()
+    }
+}
+
+/// Every new player gets an inventory screen on its minimap, hidden until it opens a cargo spot
+fn add_inventory_uis(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    players: Query<(Entity, &PlayerParts), Added<PlayerParts>>,
+) {
+    let screen = MINIMAP_SIZE.as_vec2();
+    for (player, parts) in &players {
+        let help_text = commands.spawn((
+            Text::default(),
+            TextFont { font_size: FontSize::Px(HELP_TEXT_SIZE), ..default() },
+            TextColor(HELP_TEXT_COLOR),
+            TextLayout::justify(Justify::Center),
+            Node {
+                position_type: PositionType::Absolute,
+                top: percent(HELP_TEXT_TOP, screen.y),
+                width: Val::Percent(100.),
+                ..default()
+            },
+        )).id();
+
+        let items = std::array::from_fn(|slot| {
+            commands.spawn((ImageNode::default(), square_node(slot), Visibility::Hidden)).id()
+        });
+        let selection = commands.spawn((ImageNode::new(asset_server.load(SELECTED_SPRITE)), square_node(0))).id();
+        let grid = commands.spawn((
+            ImageNode::new(asset_server.load(GRID_SPRITE)),
+            Node {
+                position_type: PositionType::Absolute,
+                left: percent((screen.x - GRID_SIZE.x) / 2., screen.x),
+                top: percent(GRID_TOP, screen.y),
+                width: percent(GRID_SIZE.x, screen.x),
+                height: percent(GRID_SIZE.y, screen.y),
+                ..default()
+            },
+        )).add_children(&items).add_child(selection).id();
+
+        let root = commands.spawn((
+            Node { width: Val::Percent(100.), height: Val::Percent(100.), ..default() },
+            BackgroundColor(BACKGROUND_COLOR),
+            // Ui for this camera is laid out in its viewport, and drawn on top of what the camera shows
+            UiTargetCamera(parts.minimap),
+            Visibility::Hidden,
+        )).add_children(&[help_text, grid]).id();
+
+        commands.entity(player).insert(InventoryUi { root, help_text, items, selection });
+    }
+}
+
+/// The D-pad moves the selection, wrapping round at the edges of the grid. South (A / cross) swaps what is in
+/// the player's hands with what is in the selected slot, and East (B / circle) closes the inventory.
+fn use_inventories(
+    mut players: Query<(&ControllerInput, &mut InventoryScreen, &mut Player)>,
+    mut cargos: Query<&mut CargoInventory>,
+) {
+    for (controller_input, mut screen, mut player) in &mut players {
+        let Some(cargo) = screen.cargo else {
+            continue;
+        };
+        let Ok(mut inventory) = cargos.get_mut(cargo) else {
+            screen.cargo = None;
+            continue;
+        };
+
+        if controller_input.menu_move != IVec2::ZERO {
+            let column = (screen.selected % COLUMNS) as i32 + controller_input.menu_move.x;
+            let row = (screen.selected / COLUMNS) as i32 + controller_input.menu_move.y;
+            screen.selected = row.rem_euclid(ROWS as i32) as usize * COLUMNS + column.rem_euclid(COLUMNS as i32) as usize;
+        }
+
+        if controller_input.menu_select {
+            std::mem::swap(&mut player.in_hands, &mut inventory.0[screen.selected]);
+            player.active = false;
+        } else if controller_input.menu_back {
+            screen.cargo = None;
+        }
+    }
+}
+
+fn shown(show: bool) -> Visibility {
+    if show { Visibility::Inherited } else { Visibility::Hidden }
+}
+
+/// Only written when they differ, so the ui is not laid out again every frame
+fn draw_inventories(
+    players: Query<(&InventoryScreen, &InventoryUi, &Player)>,
+    cargos: Query<&CargoInventory>,
+    sprites: Res<ItemSprites>,
+    mut visibilities: Query<&mut Visibility>,
+    mut images: Query<&mut ImageNode>,
+    mut nodes: Query<&mut Node>,
+    mut texts: Query<&mut Text>,
+) {
+    for (screen, ui, player) in &players {
+        let inventory = screen.cargo.and_then(|cargo| cargos.get(cargo).ok());
+        if let Ok(mut visibility) = visibilities.get_mut(ui.root) {
+            visibility.set_if_neq(shown(inventory.is_some()));
+        }
+        let Some(inventory) = inventory else {
+            continue;
+        };
+
+        for (item, slot) in ui.items.iter().zip(inventory.0) {
+            let sprite = slot.and_then(|equipment| sprites.of(equipment));
+            if let Ok(mut visibility) = visibilities.get_mut(*item) {
+                visibility.set_if_neq(shown(sprite.is_some()));
+            }
+            if let (Some(sprite), Ok(mut image)) = (sprite, images.get_mut(*item))
+                && image.image != *sprite
+            {
+                image.image = sprite.clone();
+            }
+        }
+
+        let square = square_node(screen.selected);
+        if let Ok(mut node) = nodes.get_mut(ui.selection)
+            && (node.left != square.left || node.top != square.top)
+        {
+            node.left = square.left;
+            node.top = square.top;
+        }
+
+        // An empty slot tells what swapping would put in it
+        let name = match (inventory.0[screen.selected], player.in_hands) {
+            (Some(item), _) => item_name(item).to_owned(),
+            (None, Some(in_hands)) => format!("Empty (place {})", item_name(in_hands)),
+            (None, None) => "Empty".to_owned(),
+        };
+        if let Ok(mut text) = texts.get_mut(ui.help_text)
+            && text.0 != name
+        {
+            text.0 = name;
+        }
+    }
+}
+
+pub struct InventoryPlugin;
+
+impl Plugin for InventoryPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, load_item_sprites)
+            .add_systems(PostStartup, stock_starting_cargo)
+            .add_systems(Update, (
+                add_inventory_uis,
+                // Before interacting, so the buttons of the frame an inventory opens in don't work it yet
+                use_inventories.before(interact::interact),
+                draw_inventories.after(use_inventories),
+            ));
+    }
+}

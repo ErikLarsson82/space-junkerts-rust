@@ -9,6 +9,7 @@ use crate::{
     ControllerInput,
     physics::{self, InWorld, InteractableDef, PIXELS_PER_METER, PhysicsDebug, PhysicsWorlds, WorldId, to_b2, world_to_meters},
     player::{ASTRONAUT_PATH, Player, PlayerParts},
+    inventory::{CargoInventory, InventoryScreen},
     terminal::TerminalScreen,
 };
 
@@ -172,6 +173,9 @@ pub(crate) fn spawn_interactable(
         id.render_layers(),
     )).id();
 
+    if def.action == Action::Cargo {
+        commands.entity(entity).insert(CargoInventory::default());
+    }
     if let Action::Battery(charge) = def.action {
         commands.entity(entity).insert(BatteryCharge(charge.clamp(0, 100) as u8));
     }
@@ -318,10 +322,10 @@ fn glow_interactables(
 pub(crate) fn interact(
     mut commands: Commands,
     mut worlds: NonSendMut<PhysicsWorlds>,
-    mut players: Query<(Entity, &ControllerInput, &mut Focus, &mut InWorld, &mut TerminalScreen), With<Player>>,
+    mut players: Query<(Entity, &ControllerInput, &mut Focus, &mut InWorld, &mut TerminalScreen, &mut InventoryScreen), With<Player>>,
     interactables: Query<(&Interactable, &InWorld, &GlobalTransform, Option<&ChildOf>), Without<Player>>,
 ) {
-    for (entity, controller_input, mut focus, mut in_world, mut terminal) in &mut players {
+    for (entity, controller_input, mut focus, mut in_world, mut terminal, mut inventory) in &mut players {
         if !controller_input.interact {
             continue;
         }
@@ -361,7 +365,7 @@ pub(crate) fn interact(
                 // What was focused is in the world the player just left
                 focus.0 = None;
             }
-            Action::Cargo => info!("The player interacted with cargo"),
+            Action::Cargo => inventory.open(target),
             Action::Battery(_) => terminal.open_battery(target),
             Action::Terminal => terminal.open_terminal(),
         }

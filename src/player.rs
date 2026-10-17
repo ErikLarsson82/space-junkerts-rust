@@ -7,6 +7,7 @@ use crate::{
     interact::{self, Focus},
     physics::{self, InWorld, PhysicsWorlds, to_b2},
     terminal::TerminalScreen,
+    inventory::InventoryScreen,
     tools::{DrillProgress, ToolEffects},
 };
 
@@ -40,7 +41,7 @@ pub(crate) enum Equipment {
 
 /// Its sprite is chosen by animate_player. Everything else a player needs comes along with it.
 #[derive(Component)]
-#[require(Sprite, ControllerInput, Focus, TerminalScreen, ToolEffects, DrillProgress)]
+#[require(Sprite, ControllerInput, Focus, TerminalScreen, InventoryScreen, ToolEffects, DrillProgress)]
 pub(crate) struct Player {
     /// 0 to MAX_PLAYERS - 1, in the order the players joined. Picks its minimap slot.
     pub(crate) number: usize,
@@ -48,15 +49,14 @@ pub(crate) struct Player {
     /// What is in its hands is being used, see use_tool
     pub(crate) active: bool,
     pub(crate) power: u8,
-    /// Carries a schematic, which is in the Y cycle until it is placed
-    pub(crate) schematic: bool,
     /// How long the current animation frame has been shown
     frame_seconds: f32,
 }
 
 impl Player {
     fn new(number: usize) -> Self {
-        Self { number, in_hands: Some(Equipment::Schematic), active: false, power: 0, schematic: true, frame_seconds: 0. }
+        // Equipment is picked up from the cargo spots, see inventory.rs
+        Self { number, in_hands: None, active: false, power: 0, frame_seconds: 0. }
     }
 }
 
@@ -176,18 +176,19 @@ fn drive_players(
     }
 }
 
-/// North (Y / triangle) switches to the next thing to have in the hands
+/// North (Y / triangle) switches to the next thing to have in the hands. A debug tool, equipment is meant to be
+/// picked up from the cargo spots.
 fn switch_equipment(mut players: Query<(&mut Player, &ControllerInput)>) {
     for (mut player, controller_input) in &mut players {
         if !controller_input.switch_equipment {
             continue;
         }
         player.in_hands = match player.in_hands {
-            None if player.schematic => Some(Equipment::Schematic),
-            None | Some(Equipment::Schematic) => Some(Equipment::Drill),
+            None => Some(Equipment::Drill),
             Some(Equipment::Drill) => Some(Equipment::Emp),
             Some(Equipment::Emp) => Some(Equipment::Battery),
-            Some(Equipment::Battery) => None,
+            Some(Equipment::Battery) => Some(Equipment::Schematic),
+            Some(Equipment::Schematic) => None,
         };
         player.active = false;
     }

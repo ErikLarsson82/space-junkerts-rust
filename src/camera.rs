@@ -17,7 +17,7 @@ const INTERIOR_SCALE: f32 = 0.75;
 
 // The minimaps are stacked down the HUD, one slot per player, in physical pixels
 const MINIMAP_POSITION: UVec2 = UVec2::new(1936, 16);
-const MINIMAP_SIZE: UVec2 = UVec2::new(608, 332);
+pub(crate) const MINIMAP_SIZE: UVec2 = UVec2::new(608, 332);
 const MINIMAP_GAP: u32 = 16;
 
 // Angle from "right" to the direction the astronaut faces in the sprite art (0 = drawn facing right)

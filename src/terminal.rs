@@ -191,8 +191,8 @@ fn choose_in_terminals(mut players: Query<(&ControllerInput, &mut TerminalScreen
 fn choose_in_terminal(controller_input: &ControllerInput, screen: &mut TerminalScreen) {
     let entries = screen.menu.entries();
 
-    if controller_input.menu_move != 0 {
-        let moved = screen.selected as i32 + controller_input.menu_move;
+    if controller_input.menu_move.y != 0 {
+        let moved = screen.selected as i32 + controller_input.menu_move.y;
         screen.selected = moved.rem_euclid(entries.len() as i32) as usize;
     }
 

@@ -3,6 +3,7 @@ use bevy::{camera::visibility::RenderLayers, input::InputSystems, prelude::*, sp
 mod camera;
 mod construction;
 mod interact;
+mod inventory;
 mod physics;
 mod player;
 mod terminal;
@@ -26,8 +27,8 @@ struct ControllerInput {
     kick: bool,
     /// True for the one frame East (B / circle) was pressed, outside the terminal
     cancel: bool,
-    /// 1 for the one frame D-pad down was pressed, -1 for D-pad up
-    menu_move: i32,
+    /// For the one frame a D-pad button was pressed: x is 1 for right and -1 for left, y is 1 for down and -1 for up
+    menu_move: IVec2,
     /// True for the one frame South (A / cross) was pressed
     menu_select: bool,
     /// True for the one frame East (B / circle) was pressed
@@ -58,7 +59,7 @@ fn main() {
                     }),
                     ..default()
                 }),)
-        .add_plugins((physics::PhysicsPlugin, player::PlayerPlugin, camera::CameraPlugin, interact::InteractPlugin, tools::ToolsPlugin, terminal::TerminalScreenPlugin, construction::ConstructionPlugin))
+        .add_plugins((physics::PhysicsPlugin, player::PlayerPlugin, camera::CameraPlugin, interact::InteractPlugin, tools::ToolsPlugin, terminal::TerminalScreenPlugin, construction::ConstructionPlugin, inventory::InventoryPlugin))
         .add_systems(Startup, spawn_hud)
         // Before Update, so every system in Update sees the buttons pressed in this frame, and only in this frame
         .add_systems(PreUpdate, read_gamepads.after(InputSystems))
@@ -85,29 +86,33 @@ fn spawn_hud(mut commands: Commands, asset_server: Res<AssetServer>) {
 /// Fills in the ControllerInput of every player from its own controller
 fn read_gamepads(
     gamepads: Query<&Gamepad>,
-    mut players: Query<(&Controller, &mut ControllerInput, &terminal::TerminalScreen)>,
+    mut players: Query<(&Controller, &mut ControllerInput, &terminal::TerminalScreen, &inventory::InventoryScreen)>,
     zoom: Res<camera::ZoomEnabled>,
 ) {
-    for (controller, mut controller_input, terminal) in &mut players {
+    for (controller, mut controller_input, terminal, inventory) in &mut players {
         // A disconnected controller leaves its player idle
         let Ok(gamepad) = gamepads.get(controller.0) else {
             *controller_input = ControllerInput::default();
             continue;
         };
-        *controller_input = read_gamepad(gamepad, terminal.open, zoom.enabled);
+        *controller_input = read_gamepad(gamepad, terminal.open || inventory.is_open(), zoom.enabled);
     }
 }
 
-fn read_gamepad(gamepad: &Gamepad, terminal_open: bool, zoom_enabled: bool) -> ControllerInput {
+/// `menu_open` is true while a terminal or an inventory is open
+fn read_gamepad(gamepad: &Gamepad, menu_open: bool, zoom_enabled: bool) -> ControllerInput {
     let mut input = ControllerInput {
-        menu_move: gamepad.just_pressed(GamepadButton::DPadDown) as i32 - gamepad.just_pressed(GamepadButton::DPadUp) as i32,
+        menu_move: IVec2::new(
+            gamepad.just_pressed(GamepadButton::DPadRight) as i32 - gamepad.just_pressed(GamepadButton::DPadLeft) as i32,
+            gamepad.just_pressed(GamepadButton::DPadDown) as i32 - gamepad.just_pressed(GamepadButton::DPadUp) as i32,
+        ),
         menu_select: gamepad.just_pressed(GamepadButton::South),
         menu_back: gamepad.just_pressed(GamepadButton::East),
         ..default()
     };
 
-    // While the terminal is open the controller works its menu, and the player gets no input
-    if terminal_open {
+    // While a menu is open the controller works it, and the player gets no input
+    if menu_open {
         return input;
     }
 
