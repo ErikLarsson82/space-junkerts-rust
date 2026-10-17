@@ -1,13 +1,14 @@
 //! Aiming with the right stick, and interacting with what the crosshair is on
 
+use std::collections::HashSet;
+
 use bevy::{camera::visibility::RenderLayers, prelude::*};
 use box2d_rs::b2_math::B2vec2;
 
 use crate::{
     ControllerInput,
-    camera::ViewedWorld,
     physics::{self, InWorld, InteractableDef, PIXELS_PER_METER, PhysicsDebug, PhysicsWorlds, WorldId, to_b2, world_to_meters},
-    player::{ASTRONAUT_PATH, Player},
+    player::{ASTRONAUT_PATH, Player, PlayerParts},
     terminal::TerminalScreen,
 };
 
@@ -101,35 +102,52 @@ pub(crate) struct Interactable {
     action: Action,
     /// In meters
     radius: f32,
-    /// The player is aiming and close enough to see that this can be interacted with
+    /// A player is aiming and close enough to see that this can be interacted with
     lit: bool,
 }
 
+impl Interactable {
+    /// The world a portal leads to
+    pub(crate) fn leads_to(&self) -> Option<WorldId> {
+        match self.action {
+            Action::Portal(to) => Some(to),
+            _ => None,
+        }
+    }
+}
+
+/// A player's crosshair, see PlayerParts
 #[derive(Component)]
 struct Crosshair;
 
+/// The help text over what a player's crosshair is on, see PlayerParts
 #[derive(Component)]
 struct HelpText;
 
-/// The interactable the crosshair is on, which is what the interact button acts on
-#[derive(Resource, Default)]
+/// The interactable a player's crosshair is on, which is what its interact button acts on
+#[derive(Component, Default)]
 pub(crate) struct Focus(Option<Entity>);
 
-fn spawn_crosshair(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands.spawn((
+/// The crosshair and the help text of a new player, hidden until it aims
+pub(crate) fn spawn_aim_markers(commands: &mut Commands, asset_server: &AssetServer) -> (Entity, Entity) {
+    let crosshair = commands.spawn((
         Sprite::from_image(asset_server.load(CROSSHAIR_SPRITE)),
         Transform::from_xyz(0., 0., 3.),
         Visibility::Hidden,
         RenderLayers::layer(0),
         Crosshair,
-    ));
-    commands.spawn((
+    )).id();
+    let help_text = commands.spawn((
         Sprite::default(),
         Transform::from_xyz(0., 0., 3.),
         Visibility::Hidden,
         RenderLayers::layer(0),
         HelpText,
-    ));
+    )).id();
+    (crosshair, help_text)
+}
+
+fn load_help_texts(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.insert_resource(HelpTextSprites {
         enter: asset_server.load("4x/help-text/help-text-enter.png"),
         cargo: asset_server.load("4x/help-text/help-text-cargo.png"),
@@ -181,68 +199,86 @@ fn shown(show: bool) -> Visibility {
     if show { Visibility::Inherited } else { Visibility::Hidden }
 }
 
-/// Puts the crosshair next to the player, in the direction of the right stick
-fn aim_crosshair(
-    controller_input: Res<ControllerInput>,
-    player: Single<(&Transform, &InWorld), (With<Player>, Without<Crosshair>)>,
-    crosshair: Single<(&mut Transform, &mut Visibility, &mut RenderLayers), With<Crosshair>>,
+/// Puts each player's crosshair next to it, in the direction of its right stick
+fn aim_crosshairs(
+    players: Query<(&Transform, &InWorld, &ControllerInput, &PlayerParts), Without<Crosshair>>,
+    mut crosshairs: Query<(&mut Transform, &mut Visibility, &mut RenderLayers), With<Crosshair>>,
 ) {
-    let (player_transform, in_world) = *player;
-    let (mut transform, mut visibility, mut layers) = crosshair.into_inner();
-
-    let aiming = controller_input.aim != Vec2::ZERO;
-    visibility.set_if_neq(shown(aiming));
-    if aiming {
-        let offset = controller_input.aim.normalize() * CROSSHAIR_DISTANCE * PIXELS_PER_METER;
-        transform.translation = (player_transform.translation.truncate() + offset).extend(transform.translation.z);
-        layers.set_if_neq(in_world.0.render_layers());
+    for (player_transform, in_world, controller_input, parts) in &players {
+        let Ok((mut transform, mut visibility, mut layers)) = crosshairs.get_mut(parts.crosshair) else {
+            continue;
+        };
+        let aiming = controller_input.aim != Vec2::ZERO;
+        visibility.set_if_neq(shown(aiming));
+        if aiming {
+            let offset = controller_input.aim.normalize() * CROSSHAIR_DISTANCE * PIXELS_PER_METER;
+            transform.translation = (player_transform.translation.truncate() + offset).extend(transform.translation.z);
+            layers.set_if_neq(in_world.0.render_layers());
+        }
     }
 }
 
-/// While the player aims, lights up the interactables around it and focuses the one the crosshair is on
+/// While a player aims, lights up the interactables around it and focuses the one its crosshair is on
 fn scan_interactables(
-    mut focus: ResMut<Focus>,
-    player: Single<(&Transform, &InWorld), With<Player>>,
-    crosshair: Single<(&Transform, &Visibility), With<Crosshair>>,
+    mut players: Query<(&Transform, &InWorld, &PlayerParts, &mut Focus), With<Player>>,
+    crosshairs: Query<(&Transform, &Visibility), (With<Crosshair>, Without<Player>)>,
     mut interactables: Query<(Entity, &mut Interactable, &InWorld, &GlobalTransform)>,
-    help_text: Single<(&mut Transform, &mut Visibility, &mut RenderLayers, &mut Sprite), (With<HelpText>, Without<Crosshair>, Without<Player>)>,
+    mut help_texts: Query<(&mut Transform, &mut Visibility, &mut RenderLayers, &mut Sprite), (With<HelpText>, Without<Crosshair>, Without<Player>)>,
     help_text_sprites: Res<HelpTextSprites>,
 ) {
-    let (player_transform, in_world) = *player;
-    let (crosshair_transform, crosshair_visibility) = *crosshair;
-    let aiming = *crosshair_visibility != Visibility::Hidden;
-    let player_position = player_transform.translation.truncate();
-    let crosshair_position = crosshair_transform.translation.truncate();
+    // Lit up by any of the players
+    let mut lit = HashSet::new();
 
-    // The closest one to the crosshair, with its distance
-    let mut closest: Option<(f32, Entity)> = None;
-    for (entity, mut interactable, interactable_world, transform) in &mut interactables {
-        let position = transform.translation().truncate();
-        let radius = interactable.radius * PIXELS_PER_METER;
-        let reachable = aiming && interactable_world.0 == in_world.0;
+    for (player_transform, in_world, parts, mut focus) in &mut players {
+        let Ok((crosshair_transform, crosshair_visibility)) = crosshairs.get(parts.crosshair) else {
+            continue;
+        };
+        let aiming = *crosshair_visibility != Visibility::Hidden;
+        let player_position = player_transform.translation.truncate();
+        let crosshair_position = crosshair_transform.translation.truncate();
 
-        interactable.lit = reachable && position.distance(player_position) < SCAN_RADIUS * PIXELS_PER_METER + radius;
+        // The closest one to the crosshair, with its distance
+        let mut closest: Option<(f32, Entity)> = None;
+        for (entity, interactable, interactable_world, transform) in &interactables {
+            if !aiming || interactable_world.0 != in_world.0 {
+                continue;
+            }
+            let position = transform.translation().truncate();
+            let radius = interactable.radius * PIXELS_PER_METER;
 
-        let distance = position.distance(crosshair_position);
-        let closer = closest.is_none_or(|(closest_distance, _)| distance < closest_distance);
-        if reachable && distance < CROSSHAIR_RADIUS * PIXELS_PER_METER + radius && closer {
-            closest = Some((distance, entity));
+            if position.distance(player_position) < SCAN_RADIUS * PIXELS_PER_METER + radius {
+                lit.insert(entity);
+            }
+            let distance = position.distance(crosshair_position);
+            let closer = closest.is_none_or(|(closest_distance, _)| distance < closest_distance);
+            if distance < CROSSHAIR_RADIUS * PIXELS_PER_METER + radius && closer {
+                closest = Some((distance, entity));
+            }
+        }
+
+        focus.0 = closest.map(|(_, entity)| entity);
+        let focused = focus.0.and_then(|entity| interactables.get(entity).ok());
+
+        let Ok((mut transform, mut visibility, mut layers, mut sprite)) = help_texts.get_mut(parts.help_text) else {
+            continue;
+        };
+        visibility.set_if_neq(shown(focused.is_some()));
+        if let Some((_, interactable, _, interactable_transform)) = focused {
+            let radius = interactable.radius * PIXELS_PER_METER;
+            let above = interactable_transform.translation().truncate() + Vec2::Y * (radius + HELP_TEXT_GAP * PIXELS_PER_METER);
+            transform.translation = above.extend(transform.translation.z);
+            layers.set_if_neq(in_world.0.render_layers());
+            let image = help_text_sprites.of(interactable.action);
+            if sprite.image != *image {
+                sprite.image = image.clone();
+            }
         }
     }
 
-    focus.0 = closest.map(|(_, entity)| entity);
-    let focused = focus.0.and_then(|entity| interactables.get(entity).ok());
-
-    let (mut transform, mut visibility, mut layers, mut sprite) = help_text.into_inner();
-    visibility.set_if_neq(shown(focused.is_some()));
-    if let Some((_, interactable, _, interactable_transform)) = focused {
-        let radius = interactable.radius * PIXELS_PER_METER;
-        let above = interactable_transform.translation().truncate() + Vec2::Y * (radius + HELP_TEXT_GAP * PIXELS_PER_METER);
-        transform.translation = above.extend(transform.translation.z);
-        layers.set_if_neq(in_world.0.render_layers());
-        let image = help_text_sprites.of(interactable.action);
-        if sprite.image != *image {
-            sprite.image = image.clone();
+    for (entity, mut interactable, ..) in &mut interactables {
+        let is_lit = lit.contains(&entity);
+        if interactable.lit != is_lit {
+            interactable.lit = is_lit;
         }
     }
 }
@@ -250,7 +286,7 @@ fn scan_interactables(
 /// Lit up interactables flash and send out a ring. The focused one stays bright and keeps a ring around it.
 fn glow_interactables(
     time: Res<Time>,
-    focus: Res<Focus>,
+    focuses: Query<&Focus>,
     mut interactables: Query<(Entity, &Interactable, &GlobalTransform, &mut Sprite)>,
     mut gizmos: Gizmos,
 ) {
@@ -267,7 +303,7 @@ fn glow_interactables(
         let position = transform.translation().truncate();
         let radius = interactable.radius * PIXELS_PER_METER;
 
-        if focus.0 == Some(entity) {
+        if focuses.iter().any(|focus| focus.0 == Some(entity)) {
             sprite.color = GLOW_COLOR;
             gizmos.circle_2d(position, radius, GLOW_COLOR);
         } else {
@@ -278,92 +314,91 @@ fn glow_interactables(
     }
 }
 
-/// Right bumper performs the action of the focused interactable
+/// Right bumper performs the action of the interactable the player's crosshair is on
 pub(crate) fn interact(
     mut commands: Commands,
-    controller_input: Res<ControllerInput>,
-    mut focus: ResMut<Focus>,
     mut worlds: NonSendMut<PhysicsWorlds>,
-    player: Single<(Entity, &mut InWorld), With<Player>>,
+    mut players: Query<(Entity, &ControllerInput, &mut Focus, &mut InWorld, &mut TerminalScreen), With<Player>>,
     interactables: Query<(&Interactable, &InWorld, &GlobalTransform, Option<&ChildOf>), Without<Player>>,
-    mut viewed: ResMut<ViewedWorld>,
-    mut terminal: ResMut<TerminalScreen>,
 ) {
-    if !controller_input.interact {
-        return;
-    }
-    let Some((target, (interactable, ..))) = focus.0.and_then(|focused| Some((focused, interactables.get(focused).ok()?))) else {
-        return;
-    };
-
-    match interactable.action {
-        Action::Portal(to) => {
-            let (entity, mut in_world) = player.into_inner();
-            let from = in_world.0;
-
-            // The player arrives at the portal that leads back, moving along with whatever that portal is on
-            let exit = interactables.iter().find(|(interactable, interactable_world, ..)| {
-                interactable_world.0 == to && interactable.action == Action::Portal(from)
-            });
-            let Some((_, _, exit_transform, exit_parent)) = exit else {
-                warn!("{to:?} has no portal back to {from:?}");
-                return;
-            };
-            let position = to_b2(world_to_meters(exit_transform.translation().truncate()));
-            let velocity = exit_parent
-                .and_then(|parent| worlds.get(to).bodies.get(&parent.parent()))
-                .map(|body| body.borrow().get_linear_velocity_from_world_point(position))
-                .unwrap_or(B2vec2::zero());
-
-            // A box2d body can't leave its world, so the player's is destroyed and built again in the other world
-            let angle = worlds.get(from).bodies[&entity].borrow().get_angle();
-            worlds.get_mut(from).remove(entity);
-            if worlds.load_prefab(to, entity, ASTRONAUT_PATH, position, angle).is_none() {
-                warn!("{ASTRONAUT_PATH} needs a body");
-                return;
-            }
-            worlds.get(to).bodies[&entity].borrow_mut().set_linear_velocity(velocity);
-
-            in_world.0 = to;
-            commands.entity(entity).insert(to.render_layers());
-            viewed.0 = to;
-            // What was focused is in the world the player just left
-            focus.0 = None;
+    for (entity, controller_input, mut focus, mut in_world, mut terminal) in &mut players {
+        if !controller_input.interact {
+            continue;
         }
-        Action::Cargo => info!("The player interacted with cargo"),
-        Action::Battery(_) => terminal.open_battery(target),
-        Action::Terminal => terminal.open_terminal(),
+        let Some((target, (interactable, ..))) = focus.0.and_then(|focused| Some((focused, interactables.get(focused).ok()?))) else {
+            continue;
+        };
+
+        match interactable.action {
+            Action::Portal(to) => {
+                let from = in_world.0;
+
+                // The player arrives at the portal that leads back, moving along with whatever that portal is on
+                let exit = interactables.iter().find(|(interactable, interactable_world, ..)| {
+                    interactable_world.0 == to && interactable.action == Action::Portal(from)
+                });
+                let Some((_, _, exit_transform, exit_parent)) = exit else {
+                    warn!("{to:?} has no portal back to {from:?}");
+                    continue;
+                };
+                let position = to_b2(world_to_meters(to, exit_transform.translation().truncate()));
+                let velocity = exit_parent
+                    .and_then(|parent| worlds.get(to).bodies.get(&parent.parent()))
+                    .map(|body| body.borrow().get_linear_velocity_from_world_point(position))
+                    .unwrap_or(B2vec2::zero());
+
+                // A box2d body can't leave its world, so the player's is destroyed and built again in the other world
+                let angle = worlds.get(from).bodies[&entity].borrow().get_angle();
+                worlds.get_mut(from).remove(entity);
+                if worlds.load_prefab(to, entity, ASTRONAUT_PATH, position, angle).is_none() {
+                    warn!("{ASTRONAUT_PATH} needs a body");
+                    continue;
+                }
+                worlds.get(to).bodies[&entity].borrow_mut().set_linear_velocity(velocity);
+
+                in_world.0 = to;
+                commands.entity(entity).insert(to.render_layers());
+                // What was focused is in the world the player just left
+                focus.0 = None;
+            }
+            Action::Cargo => info!("The player interacted with cargo"),
+            Action::Battery(_) => terminal.open_battery(target),
+            Action::Terminal => terminal.open_terminal(),
+        }
     }
 }
 
-/// Shows the reach of the scan and of the crosshair
+/// Shows the reach of the scan and of the crosshair of every player that aims
 fn draw_interact_debug(
-    player: Single<&Transform, With<Player>>,
-    crosshair: Single<(&Transform, &Visibility), With<Crosshair>>,
+    players: Query<(&Transform, &PlayerParts)>,
+    crosshairs: Query<(&Transform, &Visibility), With<Crosshair>>,
     mut gizmos: Gizmos,
 ) {
-    let (crosshair_transform, crosshair_visibility) = *crosshair;
-    if *crosshair_visibility == Visibility::Hidden {
-        return;
-    }
     let color = Color::srgb(1., 1., 0.);
-    gizmos.circle_2d(player.translation.truncate(), SCAN_RADIUS * PIXELS_PER_METER, color);
-    gizmos.circle_2d(crosshair_transform.translation.truncate(), CROSSHAIR_RADIUS * PIXELS_PER_METER, color);
+    for (player, parts) in &players {
+        let Ok((crosshair_transform, crosshair_visibility)) = crosshairs.get(parts.crosshair) else {
+            continue;
+        };
+        if *crosshair_visibility == Visibility::Hidden {
+            continue;
+        }
+        gizmos.circle_2d(player.translation.truncate(), SCAN_RADIUS * PIXELS_PER_METER, color);
+        gizmos.circle_2d(crosshair_transform.translation.truncate(), CROSSHAIR_RADIUS * PIXELS_PER_METER, color);
+    }
 }
 
 pub struct InteractPlugin;
 
 impl Plugin for InteractPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Focus>()
-            .add_systems(Startup, spawn_crosshair)
+        app.add_systems(Startup, load_help_texts)
             .add_systems(Update, (
                 // Acts on what was focused in the previous frame, which is what the player saw when it pressed
                 interact,
                 // After the sync, so the crosshair is placed from where the player is in this frame
-                (aim_crosshair, scan_interactables, glow_interactables).chain().after(physics::sync_bodies),
+                (aim_crosshairs, scan_interactables, glow_interactables).chain().after(physics::sync_bodies),
                 animate_sprites,
-                draw_interact_debug.after(aim_crosshair).run_if(resource_equals(PhysicsDebug(true))),
+                draw_interact_debug.after(aim_crosshairs).run_if(resource_equals(PhysicsDebug(true))),
             ));
     }
 }

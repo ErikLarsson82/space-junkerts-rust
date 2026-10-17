@@ -1,14 +1,19 @@
-
 use std::f32::consts::{PI, TAU};
 
 use bevy::prelude::*;
 
 use crate::{
-    ControllerInput,
+    Controller, ControllerInput, camera,
+    interact::{self, Focus},
     physics::{self, InWorld, PhysicsWorlds, to_b2},
+    terminal::TerminalScreen,
+    tools::ToolEffects,
 };
 
 pub(crate) const ASTRONAUT_PATH: &str = "assets/astronaut.json";
+
+/// One per controller, and one minimap slot each in the HUD
+pub(crate) const MAX_PLAYERS: usize = 4;
 
 // Acceleration at full stick while floating, in m/s^2
 const PLAYER_THRUST: f32 = 5.;
@@ -31,14 +36,34 @@ pub(crate) enum Equipment {
     Battery
 }
 
-/// Its sprite is chosen by animate_player
+/// Its sprite is chosen by animate_player. Everything else a player needs comes along with it.
 #[derive(Component)]
-#[require(Sprite)]
+#[require(Sprite, ControllerInput, Focus, TerminalScreen, ToolEffects)]
 pub(crate) struct Player {
+    /// 0 to MAX_PLAYERS - 1, in the order the players joined. Picks its minimap slot.
+    pub(crate) number: usize,
     pub(crate) in_hands: Option<Equipment>,
     /// What is in its hands is being used, see use_tool
     pub(crate) active: bool,
     pub(crate) power: u8,
+    /// How long the current animation frame has been shown
+    frame_seconds: f32,
+}
+
+impl Player {
+    fn new(number: usize) -> Self {
+        Self { number, in_hands: Some(Equipment::Drill), active: false, power: 0, frame_seconds: 0. }
+    }
+}
+
+/// The entities that belong to a player
+#[derive(Component)]
+pub(crate) struct PlayerParts {
+    pub(crate) minimap: Entity,
+    pub(crate) crosshair: Entity,
+    pub(crate) help_text: Entity,
+    /// Spawned the first time the player opens a terminal, see show_terminal
+    pub(crate) terminal: Option<Entity>,
 }
 
 /// A row of animation frames in one image
@@ -81,88 +106,124 @@ fn load_player_sprites(
     });
 }
 
+/// Any button on a controller that has no player yet spawns a player for it, close to the player spawn point
+fn join_players(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut worlds: NonSendMut<PhysicsWorlds>,
+    gamepads: Query<(Entity, &Gamepad)>,
+    players: Query<(&Player, &Controller)>,
+) {
+    // Also counts the players spawned in this frame, which the query doesn't see yet
+    let mut numbers: Vec<usize> = players.iter().map(|(player, _)| player.number).collect();
+    let mut controllers: Vec<Entity> = players.iter().map(|(_, controller)| controller.0).collect();
+
+    for (gamepad_entity, gamepad) in &gamepads {
+        if gamepad.get_just_pressed().next().is_none() || controllers.contains(&gamepad_entity) {
+            continue;
+        }
+        // The lowest number nobody has
+        let Some(number) = (0..MAX_PLAYERS).find(|number| !numbers.contains(number)) else {
+            continue;
+        };
+
+        let bundle = (Player::new(number), Controller(gamepad_entity));
+        let Some(player) = physics::spawn_player(&mut commands, &asset_server, &mut worlds, number, bundle) else {
+            continue;
+        };
+        let (crosshair, help_text) = interact::spawn_aim_markers(&mut commands, &asset_server);
+        let minimap = camera::spawn_minimap(&mut commands, number);
+        commands.entity(player).insert(PlayerParts { minimap, crosshair, help_text, terminal: None });
+
+        info!("Player {} joined", number + 1);
+        numbers.push(number);
+        controllers.push(gamepad_entity);
+    }
+}
+
 /// Runs before each step, so the thrust is applied once per step
-fn drive_player(
+fn drive_players(
     worlds: NonSend<PhysicsWorlds>,
-    player: Single<(Entity, &InWorld), With<Player>>,
-    controller_input: Res<ControllerInput>,
+    players: Query<(Entity, &InWorld, &ControllerInput), With<Player>>,
     time: Res<Time>,
 ) {
-    let (entity, in_world) = *player;
-    let Some(body) = worlds.get(in_world.0).bodies.get(&entity) else {
-        return;
-    };
-    let mut body = body.borrow_mut();
+    for (entity, in_world, controller_input) in &players {
+        let Some(body) = worlds.get(in_world.0).bodies.get(&entity) else {
+            continue;
+        };
+        let mut body = body.borrow_mut();
 
-    let force = controller_input.movement * body.get_mass() * PLAYER_THRUST;
-    body.apply_force_to_center(to_b2(force), true);
+        let force = controller_input.movement * body.get_mass() * PLAYER_THRUST;
+        body.apply_force_to_center(to_b2(force), true);
 
-    // Turns to face where the player aims, and stops turning when it lets go of the stick
-    let mut wanted_turn = 0.;
-    if controller_input.aim != Vec2::ZERO {
-        let wanted_angle = controller_input.aim.to_angle() - PLAYER_FACING;
-        // The shortest way round, between -PI and PI
-        let left_to_turn = (wanted_angle - body.get_angle() + PI).rem_euclid(TAU) - PI;
-        wanted_turn = (left_to_turn * PLAYER_TURN_GAIN).clamp(-PLAYER_TURN_SPEED, PLAYER_TURN_SPEED);
+        // Turns to face where the player aims, and stops turning when it lets go of the stick
+        let mut wanted_turn = 0.;
+        if controller_input.aim != Vec2::ZERO {
+            let wanted_angle = controller_input.aim.to_angle() - PLAYER_FACING;
+            // The shortest way round, between -PI and PI
+            let left_to_turn = (wanted_angle - body.get_angle() + PI).rem_euclid(TAU) - PI;
+            wanted_turn = (left_to_turn * PLAYER_TURN_GAIN).clamp(-PLAYER_TURN_SPEED, PLAYER_TURN_SPEED);
+        }
+        let turn = body.get_angular_velocity();
+        let max_change = PLAYER_TURN_ACCELERATION * time.delta_secs();
+        body.set_angular_velocity(turn + (wanted_turn - turn).clamp(-max_change, max_change));
     }
-    let turn = body.get_angular_velocity();
-    let max_change = PLAYER_TURN_ACCELERATION * time.delta_secs();
-    body.set_angular_velocity(turn + (wanted_turn - turn).clamp(-max_change, max_change));
 }
 
-fn toggle_equipment(keys: Res<ButtonInput<KeyCode>>, mut player: Single<&mut Player>) {
-    if !keys.just_pressed(KeyCode::KeyE) {
-        return;
+/// North (Y / triangle) switches to the next thing to have in the hands
+fn switch_equipment(mut players: Query<(&mut Player, &ControllerInput)>) {
+    for (mut player, controller_input) in &mut players {
+        if !controller_input.switch_equipment {
+            continue;
+        }
+        player.in_hands = match player.in_hands {
+            None => Some(Equipment::Drill),
+            Some(Equipment::Drill) => Some(Equipment::Emp),
+            Some(Equipment::Emp) => Some(Equipment::Battery),
+            Some(Equipment::Battery) => None,
+        };
+        player.active = false;
     }
-    player.in_hands = match player.in_hands {
-        None => Some(Equipment::Drill),
-        Some(Equipment::Drill) => Some(Equipment::Emp),
-        Some(Equipment::Emp) => Some(Equipment::Battery),
-        Some(Equipment::Battery) => None,
-    };
-    player.active = false;
 }
 
-/// Shows what is in the player's hands, animated while it is in use
-fn animate_player(
-    time: Res<Time>,
-    sprites: Res<PlayerSprites>,
-    player: Single<(&mut Player, &mut Sprite)>,
-    mut frame_seconds: Local<f32>,
-) {
-    let (mut player, mut sprite) = player.into_inner();
-
-    // Steps the animation, if one is playing
-    if let Some(atlas) = &mut sprite.texture_atlas {
-        *frame_seconds += time.delta_secs();
-        if *frame_seconds >= FRAME_SECONDS {
-            *frame_seconds -= FRAME_SECONDS;
-            let emp = player.in_hands == Some(Equipment::Emp);
-            let frames = if emp { sprites.emp_active.frames } else { sprites.drill_active.frames };
-            if atlas.index + 1 < frames {
-                atlas.index += 1;
-            } else if emp {
-                // The EMP goes off once, the drill keeps going
-                player.active = false;
-            } else {
-                atlas.index = 0;
+/// Shows what is in each player's hands, animated while it is in use
+fn animate_players(time: Res<Time>, sprites: Res<PlayerSprites>, mut players: Query<(&mut Player, &mut Sprite)>) {
+    for (mut player, mut sprite) in &mut players {
+        // Steps the animation, if one is playing
+        if let Some(atlas) = &mut sprite.texture_atlas {
+            player.frame_seconds += time.delta_secs();
+            if player.frame_seconds >= FRAME_SECONDS {
+                player.frame_seconds -= FRAME_SECONDS;
+                let emp = player.in_hands == Some(Equipment::Emp);
+                let frames = if emp { sprites.emp_active.frames } else { sprites.drill_active.frames };
+                if atlas.index + 1 < frames {
+                    atlas.index += 1;
+                } else if emp {
+                    // The EMP goes off once, the drill keeps going
+                    player.active = false;
+                } else {
+                    atlas.index = 0;
+                }
             }
         }
-    }
 
-    // True when the player is spawned and whenever it was changed, also by the lines above
-    if player.is_changed() {
-        let (image, sheet) = match (player.in_hands, player.active) {
-            (None, _) => (&sprites.idle, None),
-            (Some(Equipment::Battery), _) => (&sprites.battery, None),
-            (Some(Equipment::Drill), false) => (&sprites.drill, None),
-            (Some(Equipment::Emp), false) => (&sprites.emp, None),
-            (Some(Equipment::Drill), true) => (&sprites.drill_active.image, Some(&sprites.drill_active)),
-            (Some(Equipment::Emp), true) => (&sprites.emp_active.image, Some(&sprites.emp_active)),            
-        };
-        sprite.image = image.clone();
-        sprite.texture_atlas = sheet.map(|sheet| TextureAtlas { layout: sheet.layout.clone(), index: 0 });
-        *frame_seconds = 0.;
+        // True when the player is spawned and whenever it was changed, also by the lines above.
+        // The frame time above changes it every frame while animating, so the sprite is only swapped when it differs.
+        if player.is_changed() {
+            let (image, sheet) = match (player.in_hands, player.active) {
+                (None, _) => (&sprites.idle, None),
+                (Some(Equipment::Battery), _) => (&sprites.battery, None),
+                (Some(Equipment::Drill), false) => (&sprites.drill, None),
+                (Some(Equipment::Emp), false) => (&sprites.emp, None),
+                (Some(Equipment::Drill), true) => (&sprites.drill_active.image, Some(&sprites.drill_active)),
+                (Some(Equipment::Emp), true) => (&sprites.emp_active.image, Some(&sprites.emp_active)),
+            };
+            if sprite.image != *image {
+                sprite.image = image.clone();
+                sprite.texture_atlas = sheet.map(|sheet| TextureAtlas { layout: sheet.layout.clone(), index: 0 });
+                player.frame_seconds = 0.;
+            }
+        }
     }
 }
 
@@ -171,10 +232,12 @@ pub struct PlayerPlugin;
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, load_player_sprites)
-            .add_systems(FixedUpdate, drive_player.before(physics::step_physics))
+            .add_systems(FixedUpdate, drive_players.before(physics::step_physics))
             .add_systems(Update, (
-                toggle_equipment,
-                animate_player.after(toggle_equipment),
+                // Before the sync, so a new player is drawn where its body is from its first frame
+                join_players.before(physics::sync_bodies),
+                switch_equipment,
+                animate_players.after(switch_equipment),
             ));
     }
 }

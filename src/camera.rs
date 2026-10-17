@@ -1,25 +1,31 @@
-use std::collections::HashMap;
-
 use bevy::{camera::{ScalingMode, Viewport, visibility::RenderLayers}, prelude::*};
 
 use crate::{
-    ControllerInput, HUD_WIDTH, NATIVE, interact,
-    physics::{self, DEEP_SPACE_NAME, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds, WorldId, meters_to_world},
-    player::Player,
+    ControllerInput, HUD_WIDTH, NATIVE,
+    interact::Interactable,
+    physics::{self, InWorld, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds, WorldId, meters_to_world},
+    player::PlayerParts,
 };
 
 const ZOOM_SPEED: f32 = 1.4;
 const ZOOM_MIN: f32 = 0.01;
 const ZOOM_MAX: f32 = 8.;
 
-// Zoom of the main camera the first time a world is viewed
+// Zoom of the main view when it is switched to a world
 const DEEP_SPACE_SCALE: f32 = 1.;
 const INTERIOR_SCALE: f32 = 0.75;
+
+// The minimaps are stacked down the HUD, one slot per player, in physical pixels
+const MINIMAP_POSITION: UVec2 = UVec2::new(1936, 16);
+const MINIMAP_SIZE: UVec2 = UVec2::new(608, 332);
+const MINIMAP_GAP: u32 = 16;
 
 // Angle from "right" to the direction the astronaut faces in the sprite art (0 = drawn facing right)
 // const MINIMAP_FACING_OFFSET: f32 = 0.; // TODO: decide
 
+/// The main view, which shows the world in MainView
 #[derive(Component)] pub(crate) struct CameraMarker;
+/// A player's minimap, which shows the world the player is in. See PlayerParts.
 #[derive(Component)] pub(crate) struct MiniCam;
 
 #[derive(Resource)]
@@ -27,18 +33,19 @@ pub(crate) struct ZoomEnabled {
     pub(crate) enabled: bool
 }
 
-/// The world the main view and the minimap are showing
+/// The world the main view shows. Select on any controller cycles through deep space and the modules in it.
 #[derive(Resource)]
-pub(crate) struct ViewedWorld(pub(crate) WorldId);
+struct MainView(WorldId);
 
-/// Where the main camera looks, in bevy world units
+/// Where a camera looks, in bevy world units
 #[derive(Clone, Copy)]
-pub(crate) struct CameraView {
+struct CameraView {
     center: Vec2,
     scale: f32,
 }
 
 fn spawn_cameras(mut commands: Commands) {
+    // Pointed at its world by update_main_view
     commands.spawn((
         Camera2d,
         Camera { order: 0, ..default() },
@@ -46,7 +53,7 @@ fn spawn_cameras(mut commands: Commands) {
             scaling_mode: ScalingMode::FixedVertical { viewport_height: 1440. },
             ..OrthographicProjection::default_2d()
         }),
-        RenderLayers::from_layers(&[0]),
+        WorldId::DEEP_SPACE.render_layers(),
         CameraMarker,
     ));
 
@@ -61,12 +68,16 @@ fn spawn_cameras(mut commands: Commands) {
         IsDefaultUiCamera,
         RenderLayers::from_layers(&[1]),
     ));
+}
 
+/// The minimap of player `number`, in its slot in the HUD. It is pointed at the player by minimap_follow_player.
+pub(crate) fn spawn_minimap(commands: &mut Commands, number: usize) -> Entity {
     commands.spawn((
         Camera2d,
         Camera {
-            order: 2,
-            viewport: Some(minimap_viewport()),
+            // Drawn after the main view and the HUD
+            order: 2 + number as isize,
+            viewport: Some(minimap_viewport(number)),
             clear_color: ClearColorConfig::Custom(Color::srgb(0.1, 0.1, 0.15)),
             ..default()
         },
@@ -74,31 +85,29 @@ fn spawn_cameras(mut commands: Commands) {
             scale: 0.5, // zoomed out, minimap-style
             ..OrthographicProjection::default_2d()
         }),
-        RenderLayers::from_layers(&[0]),
+        WorldId::DEEP_SPACE.render_layers(),
         MiniCam,
-    ));
+    )).id()
 }
 
-fn minimap_viewport() -> Viewport {
-    let size = UVec2::new(608, 332);
+fn minimap_viewport(number: usize) -> Viewport {
     Viewport {
-        physical_position: UVec2::new(
-            1936,
-            16,
-        ),
-        physical_size: size,
+        physical_position: MINIMAP_POSITION + UVec2::Y * (MINIMAP_SIZE.y + MINIMAP_GAP) * number as u32,
+        physical_size: MINIMAP_SIZE,
         ..default()
     }
 }
 
+/// The right stick of any player zooms the main view, while zoom is turned on with Z
 fn handle_zoom(
     mut projection: Single<&mut Projection, With<CameraMarker>>,
-    controller_input: Res<ControllerInput>,
+    players: Query<&ControllerInput>,
     time: Res<Time>,
 ) {
+    let zoom: f32 = players.iter().map(|controller_input| controller_input.zoom).sum();
     if let Projection::Orthographic(ortho) = &mut **projection {
         // stick up = zoom in (smaller scale)
-        let factor = (-controller_input.zoom * ZOOM_SPEED * time.delta_secs()).exp();
+        let factor = (-zoom * ZOOM_SPEED * time.delta_secs()).exp();
         let scale = (ortho.scale * factor).clamp(ZOOM_MIN, ZOOM_MAX);
         ortho.scale = scale;
     }
@@ -114,23 +123,84 @@ fn toggle_zoom(
     zoom.enabled = !zoom.enabled
 }
 
+/// Each minimap shows its player, in the world the player is in
 fn minimap_follow_player(
-    player: Single<&Transform, (With<Player>, Without<MiniCam>)>,
-    mut minicam: Single<&mut Transform, With<MiniCam>>,
+    players: Query<(&Transform, &InWorld, &PlayerParts), Without<MiniCam>>,
+    mut minimaps: Query<(&mut Transform, &mut RenderLayers), With<MiniCam>>,
 ) {
-    minicam.translation.x = player.translation.x;
-    minicam.translation.y = player.translation.y;
-    // Rotating the camera with the player cancels the player's rotation on the minimap
-    //minicam.rotation = player.rotation * Quat::from_rotation_z(MINIMAP_FACING_OFFSET); // TODO: decide
+    for (player, in_world, parts) in &players {
+        let Ok((mut minimap, mut layers)) = minimaps.get_mut(parts.minimap) else {
+            continue;
+        };
+        minimap.translation.x = player.translation.x;
+        minimap.translation.y = player.translation.y;
+        layers.set_if_neq(in_world.0.render_layers());
+        // Rotating the camera with the player cancels the player's rotation on the minimap
+        //minimap.rotation = player.rotation * Quat::from_rotation_z(MINIMAP_FACING_OFFSET); // TODO: decide
+    }
 }
 
-/// Centers the backdrop on the screen, or in the part the HUD leaves free if it fits there
-fn default_view(world: &PhysicsWorld) -> CameraView {
-    let scale = if world.name == DEEP_SPACE_NAME { DEEP_SPACE_SCALE } else { INTERIOR_SCALE };
-    let Some(backdrop) = &world.backdrop else {
-        return CameraView { center: Vec2::ZERO, scale };
+/// Gizmos are drawn on the layers of every world, so every camera shows them. Each world is in its own
+/// place, see WorldId::origin, so a camera only ever sees the gizmos of the world it looks at.
+fn show_gizmos_in_every_world(worlds: NonSend<PhysicsWorlds>, mut gizmo_config: ResMut<GizmoConfigStore>) {
+    let layers = worlds.worlds.keys().fold(RenderLayers::none(), |layers, id| layers.union(&id.render_layers()));
+    let (config, _) = gizmo_config.config_mut::<DefaultGizmoConfigGroup>();
+    if config.render_layers != layers {
+        config.render_layers = layers;
+    }
+}
+
+/// Select on any controller switches the main view to the next world: deep space, then the modules in the
+/// order they were made. When the module of the world it shows is destroyed, it goes back to deep space.
+fn update_main_view(
+    gamepads: Query<&Gamepad>,
+    interactables: Query<&Interactable>,
+    worlds: NonSend<PhysicsWorlds>,
+    mut main_view: ResMut<MainView>,
+    camera: Single<(&mut Transform, &mut Projection, &mut RenderLayers), With<CameraMarker>>,
+) {
+    // A module can be viewed for as long as the portal that leads into it from deep space is there
+    let mut options: Vec<WorldId> = interactables.iter()
+        .filter_map(Interactable::leads_to)
+        .filter(|id| *id != WorldId::DEEP_SPACE)
+        .collect();
+    options.push(WorldId::DEEP_SPACE);
+    options.sort();
+    options.dedup();
+
+    let next = if gamepads.iter().any(|gamepad| gamepad.just_pressed(GamepadButton::Select)) {
+        let index = options.iter().position(|id| *id == main_view.0).map_or(0, |index| (index + 1) % options.len());
+        options[index]
+    } else if !options.contains(&main_view.0) {
+        WorldId::DEEP_SPACE
+    } else {
+        main_view.0
     };
-    let mut center = meters_to_world(backdrop.center);
+    // Only written when it differs, since writing marks it as changed
+    if main_view.0 != next {
+        main_view.0 = next;
+    }
+
+    // True when the game starts too, since the resource was just added
+    if !main_view.is_changed() {
+        return;
+    }
+    let view = default_view(main_view.0, worlds.get(main_view.0));
+    let (mut transform, mut projection, mut layers) = camera.into_inner();
+    transform.translation = view.center.extend(transform.translation.z);
+    if let Projection::Orthographic(ortho) = &mut *projection {
+        ortho.scale = view.scale;
+    }
+    *layers = main_view.0.render_layers();
+}
+
+/// Centers the backdrop of the world `id` on the screen, or in the part the HUD leaves free if it fits there
+fn default_view(id: WorldId, world: &PhysicsWorld) -> CameraView {
+    let scale = if id == WorldId::DEEP_SPACE { DEEP_SPACE_SCALE } else { INTERIOR_SCALE };
+    let Some(backdrop) = &world.backdrop else {
+        return CameraView { center: id.origin(), scale };
+    };
+    let mut center = meters_to_world(id, backdrop.center);
     if backdrop.size.x * PIXELS_PER_METER < (NATIVE.x - HUD_WIDTH) * scale {
         // The free part of the screen is centered half a HUD to the left of the camera
         center += Vec2::X * HUD_WIDTH / 2. * scale;
@@ -138,47 +208,20 @@ fn default_view(world: &PhysicsWorld) -> CameraView {
     CameraView { center, scale }
 }
 
-/// Points the main view, the minimap and the debug draw at the viewed world.
-/// The main camera's position and zoom are remembered per world.
-pub(crate) fn apply_viewed_world(
-    viewed: Res<ViewedWorld>,
-    worlds: NonSend<PhysicsWorlds>,
-    mut camera_layers: Query<&mut RenderLayers, Or<(With<CameraMarker>, With<MiniCam>)>>,
-    main_camera: Single<(&mut Transform, &mut Projection), With<CameraMarker>>,
-    mut gizmo_config: ResMut<GizmoConfigStore>,
-    mut views: Local<HashMap<WorldId, CameraView>>,
-    mut previous: Local<Option<WorldId>>,
-) {
-    for mut layers in &mut camera_layers {
-        *layers = viewed.0.render_layers();
-    }
-    gizmo_config.config_mut::<DefaultGizmoConfigGroup>().0.render_layers = viewed.0.render_layers();
-
-    let (mut transform, mut projection) = main_camera.into_inner();
-    let Projection::Orthographic(ortho) = &mut *projection else {
-        return;
-    };
-    if let Some(previous) = previous.replace(viewed.0) {
-        views.insert(previous, CameraView { center: transform.translation.truncate(), scale: ortho.scale });
-    }
-    let view = views.get(&viewed.0).copied().unwrap_or_else(|| default_view(worlds.get(viewed.0)));
-    transform.translation = view.center.extend(transform.translation.z);
-    ortho.scale = view.scale;
-}
-
 pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(ViewedWorld(WorldId::DEEP_SPACE))
-            .insert_resource(ZoomEnabled { enabled: false })
+        app.insert_resource(ZoomEnabled { enabled: false })
+            .insert_resource(MainView(WorldId::DEEP_SPACE))
             .add_systems(Startup, spawn_cameras)
             .add_systems(Update, (
-                // After the portal, so the view switches in the same frame the player changes world
-                apply_viewed_world.run_if(resource_changed::<ViewedWorld>).after(interact::interact),
                 minimap_follow_player.after(physics::sync_bodies),
+                // Before zooming, so a zoom in the frame it switches is kept
+                update_main_view.before(handle_zoom),
                 handle_zoom,
                 toggle_zoom,
+                show_gizmos_in_every_world,
             ));
     }
 }

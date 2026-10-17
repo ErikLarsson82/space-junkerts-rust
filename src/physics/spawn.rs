@@ -5,7 +5,7 @@ use box2d_rs::b2_math::B2vec2;
 
 use crate::{
     interact::{self, Action},
-    player::{ASTRONAUT_PATH, Equipment, Player},
+    player::ASTRONAUT_PATH,
 };
 
 use super::{
@@ -21,6 +21,8 @@ const CARGO_MODULE_PATH: &str = "assets/cargo-module.json";
 
 // Closest a new cargo module is placed to the edge of deep space, in meters
 const SPAWN_MARGIN: f32 = 1.;
+// Players spawn this far apart, side by side from the spawn point, in meters
+const PLAYER_SPACING: f32 = 0.5;
 
 #[derive(Component)]
 pub(crate) struct ShipAlpha;
@@ -48,26 +50,21 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
     if let Some(backdrop) = &world.backdrop {
         commands.spawn((
             image_sprite(asset_server, backdrop),
-            Transform::from_translation(meters_to_world(backdrop.center).extend(0.)),
+            Transform::from_translation(meters_to_world(id, backdrop.center).extend(0.)),
             id.render_layers(),
         ));
     }
 
     for interactable in std::mem::take(&mut world.interactables) {
-        let translation = meters_to_world(to_vec2(interactable.center)).extend(0.5);
+        let translation = meters_to_world(id, to_vec2(interactable.center)).extend(0.5);
         interact::spawn_interactable(commands, asset_server, id, translation, &interactable);
     }
 
     for spawn in std::mem::take(&mut world.spawns) {
         let Spawn { position, angle, .. } = spawn;
         match spawn.name.as_str() {
-            "spawn_player" => {
-                let player = spawn_prefab(commands, asset_server, worlds, id, ASTRONAUT_PATH, position, angle, Player { in_hands: Some(Equipment::Drill), active: false, power: 0 });
-                // Drawn in front of the other prefabs
-                if let Some(player) = player {
-                    commands.entity(player).insert(Transform::from_xyz(0., 0., 2.));
-                }
-            }
+            // The players spawn when they join, see spawn_player
+            "spawn_player" => worlds.get_mut(id).player_spawn = Some((position, angle)),
             "spawn_asteroid" => {
                 spawn_prefab(commands, asset_server, worlds, id, ASTEROID_PATH, position, angle, Asteroid);
             }
@@ -118,6 +115,25 @@ fn spawn_prefab(
         }
     }
     Some(entity)
+}
+
+/// Spawns the astronaut of player `number` close to the player spawn point, with `bundle` on it
+pub(crate) fn spawn_player(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    worlds: &mut PhysicsWorlds,
+    number: usize,
+    bundle: impl Bundle,
+) -> Option<Entity> {
+    let Some((id, (position, angle))) = worlds.worlds.iter().find_map(|(id, world)| Some((*id, world.player_spawn?))) else {
+        warn!("No world has a spawn_player");
+        return None;
+    };
+    let position = position + B2vec2::new(number as f32 * PLAYER_SPACING, 0.);
+    let player = spawn_prefab(commands, asset_server, worlds, id, ASTRONAUT_PATH, position, angle, bundle)?;
+    // Drawn in front of the other prefabs
+    commands.entity(player).insert(Transform::from_xyz(0., 0., 2.));
+    Some(player)
 }
 
 /// I drops a new cargo module, with an interior of its own, at a random place in deep space

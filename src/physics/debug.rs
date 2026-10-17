@@ -10,11 +10,11 @@ use box2d_rs::{
     b2_world::B2worldPtr,
 };
 
-use crate::{camera::ViewedWorld, terminal::terminal_is_open};
+use crate::ControllerInput;
 
 use super::{
     PIXELS_PER_METER, meters_to_world, to_b2, to_vec2,
-    world::{PhysicsWorld, PhysicsWorlds, UserData},
+    world::{InWorld, PhysicsWorld, PhysicsWorlds, UserData, WorldId},
 };
 
 // Length of the axes drawn for a body's center of mass, in meters
@@ -23,7 +23,7 @@ const DEBUG_AXIS_LENGTH: f32 = 0.5;
 // Speed given to a body by the impulse button, in m/s
 const IMPULSE_SPEED: f32 = 20.;
 
-/// Draws the viewed world's box2d shapes, toggled with D
+/// Draws the box2d shapes of every world, toggled with D
 #[derive(Resource, Default, PartialEq)]
 pub(crate) struct PhysicsDebug(pub(crate) bool);
 
@@ -85,10 +85,10 @@ pub(crate) fn attach_debug_draw(world: &B2worldPtr<UserData>) -> Rc<RefCell<Debu
     debug_draw
 }
 
-fn draw_world(world: &PhysicsWorld, gizmos: &mut Gizmos) {
+fn draw_world(id: WorldId, world: &PhysicsWorld, gizmos: &mut Gizmos) {
     world.world.borrow().debug_draw();
 
-    let to_world = |p: B2vec2| meters_to_world(to_vec2(p));
+    let to_world = |p: B2vec2| meters_to_world(id, to_vec2(p));
     for command in world.debug_draw.borrow_mut().commands.drain(..) {
         match command {
             DrawCommand::Polygon(vertices, color) => {
@@ -115,28 +115,32 @@ fn toggle_physics_debug(keys: Res<ButtonInput<KeyCode>>, mut debug: ResMut<Physi
     }
 }
 
-fn draw_debug(worlds: NonSend<PhysicsWorlds>, viewed: Res<ViewedWorld>, mut gizmos: Gizmos) {
-    draw_world(worlds.get(viewed.0), &mut gizmos);
+fn draw_debug(worlds: NonSend<PhysicsWorlds>, mut gizmos: Gizmos) {
+    for (id, world) in &worlds.worlds {
+        draw_world(*id, world, &mut gizmos);
+    }
 }
 
-/// South button (A / cross) kicks a random dynamic body in the viewed world in a random direction
-fn impulse_random_body(gamepads: Query<&Gamepad>, worlds: NonSend<PhysicsWorlds>, viewed: Res<ViewedWorld>) {
-    if !gamepads.iter().any(|gamepad| gamepad.just_pressed(GamepadButton::South)) {
-        return;
-    }
+/// South button (A / cross) kicks a random dynamic body in the player's world in a random direction
+fn impulse_random_body(worlds: NonSend<PhysicsWorlds>, players: Query<(&ControllerInput, &InWorld)>) {
+    for (controller_input, in_world) in &players {
+        if !controller_input.kick {
+            continue;
+        }
 
-    let bodies: Vec<_> = worlds.get(viewed.0).world.borrow().get_body_list().iter()
-        .filter(|body| body.borrow().get_type() == B2bodyType::B2DynamicBody)
-        .collect();
-    if bodies.is_empty() {
-        return;
-    }
+        let bodies: Vec<_> = worlds.get(in_world.0).world.borrow().get_body_list().iter()
+            .filter(|body| body.borrow().get_type() == B2bodyType::B2DynamicBody)
+            .collect();
+        if bodies.is_empty() {
+            continue;
+        }
 
-    let mut body = bodies[fastrand::usize(..bodies.len())].borrow_mut();
-    let direction = Vec2::from_angle(fastrand::f32() * std::f32::consts::TAU);
-    // Scaled by mass so light and heavy bodies get the same speed
-    let impulse = direction * body.get_mass() * IMPULSE_SPEED;
-    body.apply_linear_impulse_to_center(to_b2(impulse), true);
+        let mut body = bodies[fastrand::usize(..bodies.len())].borrow_mut();
+        let direction = Vec2::from_angle(fastrand::f32() * std::f32::consts::TAU);
+        // Scaled by mass so light and heavy bodies get the same speed
+        let impulse = direction * body.get_mass() * IMPULSE_SPEED;
+        body.apply_linear_impulse_to_center(to_b2(impulse), true);
+    }
 }
 
 pub(crate) struct DebugPlugin;
@@ -145,8 +149,7 @@ impl Plugin for DebugPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PhysicsDebug>()
             .add_systems(Update, (
-                // South chooses in the terminal menu
-                impulse_random_body.run_if(not(terminal_is_open)),
+                impulse_random_body,
                 toggle_physics_debug,
                 draw_debug.run_if(resource_equals(PhysicsDebug(true))),
             ));

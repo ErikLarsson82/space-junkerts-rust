@@ -29,9 +29,9 @@ const EMP_RING_SECONDS: f32 = 0.3;
 
 const EFFECT_COLOR: Color = Color::srgb(0.4, 0.9, 1.);
 
-/// What draw_tool_effects shows, in bevy world units
-#[derive(Resource, Default)]
-struct ToolEffects {
+/// What draw_tool_effects shows for a player, in bevy world units
+#[derive(Component, Default)]
+pub(crate) struct ToolEffects {
     /// Where the drill is drilling
     drill_hit: Option<Vec2>,
     /// Where the EMP went off, and how many seconds ago
@@ -45,13 +45,24 @@ fn from_body(body: &BodyPtr<UserData>, point: Vec2) -> B2vec2 {
 
 /// Right trigger uses what is in the player's hands: the drill runs while it is held, the EMP goes off
 /// when it is pressed, and empty hands hold on to what is in front of them while it is held
-fn use_tool(
-    controller_input: Res<ControllerInput>,
+fn use_tools(
     mut worlds: NonSendMut<PhysicsWorlds>,
-    player: Single<(Entity, &mut Player, &InWorld, &Transform)>,
-    mut effects: ResMut<ToolEffects>,
+    mut players: Query<(Entity, &mut Player, &InWorld, &Transform, &ControllerInput, &mut ToolEffects)>,
 ) {
-    let (entity, mut player, in_world, transform) = player.into_inner();
+    for (entity, mut player, in_world, transform, controller_input, mut effects) in &mut players {
+        use_tool(&mut worlds, entity, &mut player, in_world, transform, controller_input, &mut effects);
+    }
+}
+
+fn use_tool(
+    worlds: &mut PhysicsWorlds,
+    entity: Entity,
+    player: &mut Player,
+    in_world: &InWorld,
+    transform: &Transform,
+    controller_input: &ControllerInput,
+    effects: &mut ToolEffects,
+) {
     let world = worlds.get_mut(in_world.0);
     let Some(body) = world.bodies.get(&entity).cloned() else {
         return;
@@ -109,44 +120,43 @@ fn emp_blast(world: &PhysicsWorld, own: &BodyPtr<UserData>) {
 }
 
 /// Runs before each step, so the push of the drill is applied once per step
-fn drill(
-    worlds: NonSend<PhysicsWorlds>,
-    player: Single<(Entity, &Player, &InWorld)>,
-    mut effects: ResMut<ToolEffects>,
-) {
-    let (entity, player, in_world) = *player;
-    effects.drill_hit = None;
-    if player.in_hands != Some(Equipment::Drill) || !player.active {
-        return;
-    }
-    let world = worlds.get(in_world.0);
-    let Some(body) = world.bodies.get(&entity) else {
-        return;
-    };
+fn drill(worlds: NonSend<PhysicsWorlds>, mut players: Query<(Entity, &Player, &InWorld, &mut ToolEffects)>) {
+    for (entity, player, in_world, mut effects) in &mut players {
+        effects.drill_hit = None;
+        if player.in_hands != Some(Equipment::Drill) || !player.active {
+            continue;
+        }
+        let world = worlds.get(in_world.0);
+        let Some(body) = world.bodies.get(&entity) else {
+            continue;
+        };
 
-    let from = body.borrow().get_position();
-    let to = from_body(body, DRILL_REACH);
-    if let Some((target, point)) = world.ray_cast(entity, from, to) {
-        let direction = (to_vec2(to) - to_vec2(from)).normalize();
-        target.borrow_mut().apply_force(to_b2(direction * DRILL_FORCE), point, true);
-        effects.drill_hit = Some(meters_to_world(to_vec2(point)));
+        let from = body.borrow().get_position();
+        let to = from_body(body, DRILL_REACH);
+        if let Some((target, point)) = world.ray_cast(entity, from, to) {
+            let direction = (to_vec2(to) - to_vec2(from)).normalize();
+            target.borrow_mut().apply_force(to_b2(direction * DRILL_FORCE), point, true);
+            effects.drill_hit = Some(meters_to_world(in_world.0, to_vec2(point)));
+        }
     }
 }
 
 /// Placeholders until there is art: sparks where the drill hits and a ring where the EMP went off
-fn draw_tool_effects(time: Res<Time>, mut effects: ResMut<ToolEffects>, mut gizmos: Gizmos) {
-    if let Some(position) = effects.drill_hit {
-        // A new size every frame makes it flicker
-        gizmos.circle_2d(position, 4. + fastrand::f32() * 8., EFFECT_COLOR);
-    }
+fn draw_tool_effects(time: Res<Time>, mut players: Query<&mut ToolEffects>, mut gizmos: Gizmos) {
+    for mut effects in &mut players {
+        if let Some(position) = effects.drill_hit {
+            // A new size every frame makes it flicker
+            gizmos.circle_2d(position, 4. + fastrand::f32() * 8., EFFECT_COLOR);
+        }
 
-    if let Some((position, seconds)) = &mut effects.blast {
-        *seconds += time.delta_secs();
-        let progress = *seconds / EMP_RING_SECONDS;
-        if progress < 1. {
-            gizmos.circle_2d(*position, EMP_RADIUS * PIXELS_PER_METER * progress, EFFECT_COLOR.with_alpha(1. - progress));
-        } else {
-            effects.blast = None;
+        if let Some((position, seconds)) = &mut effects.blast {
+            *seconds += time.delta_secs();
+            let progress = *seconds / EMP_RING_SECONDS;
+            if progress < 1. {
+                gizmos.circle_2d(*position, EMP_RADIUS * PIXELS_PER_METER * progress, EFFECT_COLOR.with_alpha(1. - progress));
+            } else {
+                effects.blast = None;
+            }
         }
     }
 }
@@ -155,8 +165,7 @@ pub struct ToolsPlugin;
 
 impl Plugin for ToolsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ToolEffects>()
-            .add_systems(FixedUpdate, drill.before(physics::step_physics))
-            .add_systems(Update, (use_tool, draw_tool_effects));
+        app.add_systems(FixedUpdate, drill.before(physics::step_physics))
+            .add_systems(Update, (use_tools, draw_tool_effects));
     }
 }

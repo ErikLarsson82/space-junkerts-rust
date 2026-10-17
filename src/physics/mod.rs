@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use box2d_rs::b2_math::B2vec2;
 
-use crate::{NATIVE, camera, native_to_world};
+use crate::{NATIVE, interact, native_to_world};
 
 mod debug;
 mod rube;
@@ -9,7 +9,8 @@ mod spawn;
 mod world;
 
 pub(crate) use debug::PhysicsDebug;
-pub(crate) use world::{DEEP_SPACE_NAME, InWorld, InteractableDef, PhysicsWorld, PhysicsWorlds, UserData, WorldId};
+pub(crate) use spawn::spawn_player;
+pub(crate) use world::{InWorld, InteractableDef, PhysicsWorld, PhysicsWorlds, UserData, WorldId};
 
 /// Screen pixels (on the 4x canvas) per box2d meter, so 20 px of 1x art is 1 m.
 /// A RUBE image has to be scaled to its 1x pixel height / 20 to be drawn at its own size.
@@ -24,13 +25,14 @@ pub(crate) fn to_b2(v: Vec2) -> B2vec2 {
     B2vec2::new(v.x, v.y)
 }
 
-/// World meters (Y up, origin at the top-left of the canvas) -> world translation
-pub(crate) fn meters_to_world(p: Vec2) -> Vec2 {
-    native_to_world(p.x * PIXELS_PER_METER, -p.y * PIXELS_PER_METER, 0.).truncate()
+/// Meters in the world `id` (Y up, origin at the top-left of the canvas) -> bevy world translation
+pub(crate) fn meters_to_world(id: WorldId, p: Vec2) -> Vec2 {
+    native_to_world(p.x * PIXELS_PER_METER, -p.y * PIXELS_PER_METER, 0.).truncate() + id.origin()
 }
 
-/// World translation -> world meters, the reverse of meters_to_world
-pub(crate) fn world_to_meters(p: Vec2) -> Vec2 {
+/// Bevy world translation -> meters in the world `id`, the reverse of meters_to_world
+pub(crate) fn world_to_meters(id: WorldId, p: Vec2) -> Vec2 {
+    let p = p - id.origin();
     Vec2::new(p.x + NATIVE.x / 2., p.y - NATIVE.y / 2.) / PIXELS_PER_METER
 }
 
@@ -61,7 +63,7 @@ pub(crate) fn sync_bodies(worlds: NonSend<PhysicsWorlds>, mut entities: Query<(E
             continue;
         };
         let body = body.borrow();
-        transform.translation = meters_to_world(to_vec2(body.get_position())).extend(transform.translation.z);
+        transform.translation = meters_to_world(in_world.0, to_vec2(body.get_position())).extend(transform.translation.z);
         transform.rotation = Quat::from_rotation_z(body.get_angle());
     }
 }
@@ -74,7 +76,7 @@ impl Plugin for PhysicsPlugin {
             .insert_resource(Time::<Fixed>::from_hz(STEPS_PER_SECOND))
             .add_plugins((spawn::SpawnPlugin, debug::DebugPlugin))
             .add_systems(FixedUpdate, step_physics)
-            // After the camera has switched world, so a body that changed world is drawn where it arrived
-            .add_systems(Update, sync_bodies.after(camera::apply_viewed_world));
+            // After interacting, so a player that went through a portal is drawn where it arrived
+            .add_systems(Update, sync_bodies.after(interact::interact));
     }
 }

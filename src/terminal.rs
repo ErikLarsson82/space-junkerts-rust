@@ -15,7 +15,7 @@ use ratatui::{
     widgets::{Block, Gauge, Paragraph},
 };
 
-use crate::{ControllerInput, camera::MiniCam, interact::BatteryCharge, player::Player};
+use crate::{ControllerInput, interact::BatteryCharge, player::{Player, PlayerParts}};
 
 // Height of a character on the screen, in pixels
 const FONT_PX: u32 = 24;
@@ -75,8 +75,8 @@ impl Menu {
     }
 }
 
-/// The terminal screen. While it is open the controller works its menu instead of the player.
-#[derive(Resource)]
+/// A player's terminal screen, over its minimap. While it is open the controller works its menu instead of the player.
+#[derive(Component)]
 pub(crate) struct TerminalScreen {
     pub(crate) open: bool,
     menu: Menu,
@@ -87,11 +87,13 @@ pub(crate) struct TerminalScreen {
     /// The interactable of the on-board battery the screen belongs to, with a BatteryCharge
     battery: Option<Entity>,
     charging: Option<Charge>,
+    /// Charge that is due to move but is less than a whole unit yet
+    charge_due: f32,
 }
 
 impl Default for TerminalScreen {
     fn default() -> Self {
-        Self { open: false, menu: Menu::Root, selected: 0, parents: Vec::new(), battery: None, charging: None }
+        Self { open: false, menu: Menu::Root, selected: 0, parents: Vec::new(), battery: None, charging: None, charge_due: 0. }
     }
 }
 
@@ -110,7 +112,7 @@ impl TerminalScreen {
 #[derive(Resource)]
 struct TerminalFonts(Arc<Fonts>);
 
-/// The ui node that shows the screen
+/// The ui node that shows a player's screen, see PlayerParts
 #[derive(Component)]
 struct TerminalUi;
 
@@ -128,42 +130,44 @@ fn load_terminal_font(mut commands: Commands) {
     commands.insert_resource(TerminalFonts(Arc::new(Fonts::new(font, FONT_PX))));
 }
 
-/// Spawns the screen the first time a terminal is opened, then shows and hides it.
+/// Spawns a player's screen the first time it opens a terminal, then shows and hides it.
 /// It is never despawned: bevy_tui_texture drops a font's glyphs from the GPU when its last terminal
 /// goes, but keeps believing they are there, so a new terminal with the same font draws without them.
-fn show_terminal(
+fn show_terminals(
     mut commands: Commands,
-    screen: Res<TerminalScreen>,
+    mut players: Query<(&TerminalScreen, &mut PlayerParts), Changed<TerminalScreen>>,
     fonts: Res<TerminalFonts>,
-    mut terminal_ui: Query<&mut Visibility, With<TerminalUi>>,
-    minimap: Single<(Entity, &Camera), With<MiniCam>>,
+    mut terminal_uis: Query<&mut Visibility, With<TerminalUi>>,
+    cameras: Query<&Camera>,
 ) {
-    if let Ok(mut visibility) = terminal_ui.single_mut() {
-        visibility.set_if_neq(if screen.open { Visibility::Inherited } else { Visibility::Hidden });
-        return;
-    }
-    if !screen.open {
-        return;
-    }
+    for (screen, mut parts) in &mut players {
+        if let Some(mut visibility) = parts.terminal.and_then(|terminal| terminal_uis.get_mut(terminal).ok()) {
+            visibility.set_if_neq(if screen.open { Visibility::Inherited } else { Visibility::Hidden });
+            continue;
+        }
+        if !screen.open {
+            continue;
+        }
 
-    let (minimap_camera, camera) = *minimap;
-    let Some(size) = camera.physical_viewport_size() else {
-        return;
-    };
-    // As many characters as fit on the minimap
-    let cols = (size.x / fonts.0.min_width_px()) as u16;
-    let rows = (size.y / fonts.0.height_px()) as u16;
-    commands.spawn((
-        TuiRequest::ui(cols, rows, fonts.0.clone()),
-        Node {
-            width: Val::Percent(100.),
-            height: Val::Percent(100.),
-            ..default()
-        },
-        // Ui for this camera is laid out in its viewport, and drawn on top of what the camera shows
-        UiTargetCamera(minimap_camera),
-        TerminalUi,
-    ));
+        let Some(size) = cameras.get(parts.minimap).ok().and_then(Camera::physical_viewport_size) else {
+            continue;
+        };
+        // As many characters as fit on the minimap
+        let cols = (size.x / fonts.0.min_width_px()) as u16;
+        let rows = (size.y / fonts.0.height_px()) as u16;
+        let terminal = commands.spawn((
+            TuiRequest::ui(cols, rows, fonts.0.clone()),
+            Node {
+                width: Val::Percent(100.),
+                height: Val::Percent(100.),
+                ..default()
+            },
+            // Ui for this camera is laid out in its viewport, and drawn on top of what the camera shows
+            UiTargetCamera(parts.minimap),
+            TerminalUi,
+        )).id();
+        parts.terminal = Some(terminal);
+    }
 }
 
 /// The screen is a whole number of characters, so it is not quite the shape of the minimap.
@@ -176,7 +180,15 @@ fn stretch_terminal(mut images: Query<&mut ImageNode, (With<TerminalUi>, Added<I
 
 /// D-pad up and down move through the menu, South (A / cross) chooses, and East (B / circle) goes back.
 /// Back from the root menu closes the terminal.
-fn choose_in_terminal(controller_input: Res<ControllerInput>, mut screen: ResMut<TerminalScreen>) {
+fn choose_in_terminals(mut players: Query<(&ControllerInput, &mut TerminalScreen)>) {
+    for (controller_input, mut screen) in &mut players {
+        if screen.open {
+            choose_in_terminal(controller_input, &mut screen);
+        }
+    }
+}
+
+fn choose_in_terminal(controller_input: &ControllerInput, screen: &mut TerminalScreen) {
     let entries = screen.menu.entries();
 
     if controller_input.menu_move != 0 {
@@ -212,49 +224,62 @@ fn choose_in_terminal(controller_input: Res<ControllerInput>, mut screen: ResMut
 /// Moves charge from one battery to the other while charging, and stops when there is nothing more to move
 fn charge_batteries(
     time: Res<Time>,
-    mut screen: ResMut<TerminalScreen>,
-    mut player: Single<&mut Player>,
+    mut players: Query<(&mut TerminalScreen, &mut Player)>,
     mut batteries: Query<&mut BatteryCharge>,
-    // Charge that is due to move but is less than a whole unit yet
-    mut due: Local<f32>,
 ) {
-    let Some(charge) = screen.charging else {
-        *due = 0.;
-        return;
-    };
-    let Some(mut on_board) = screen.battery.and_then(|battery| batteries.get_mut(battery).ok()) else {
-        return;
-    };
-    let (from, to) = match charge {
-        Charge::Personal => (on_board.0, player.power),
-        Charge::OnBoard => (player.power, on_board.0),
-    };
-    if from == 0 || to == BATTERY_CAPACITY {
-        screen.charging = None;
-        return;
-    }
-
-    *due += CHARGE_RATE * time.delta_secs();
-    let moved = (*due as u8).min(from).min(BATTERY_CAPACITY - to);
-    *due -= moved as f32;
-    match charge {
-        Charge::Personal => {
-            on_board.0 -= moved;
-            player.power += moved;
+    for (mut screen, mut player) in &mut players {
+        let Some(charge) = screen.charging.filter(|_| screen.open) else {
+            // Only written when it differs, since writing marks the screen as changed, see show_terminals
+            if screen.charging.is_some() || screen.charge_due != 0. {
+                screen.charging = None;
+                screen.charge_due = 0.;
+            }
+            continue;
+        };
+        let Some(mut on_board) = screen.battery.and_then(|battery| batteries.get_mut(battery).ok()) else {
+            continue;
+        };
+        let (from, to) = match charge {
+            Charge::Personal => (on_board.0, player.power),
+            Charge::OnBoard => (player.power, on_board.0),
+        };
+        if from == 0 || to == BATTERY_CAPACITY {
+            screen.charging = None;
+            continue;
         }
-        Charge::OnBoard => {
-            player.power -= moved;
-            on_board.0 += moved;
+
+        screen.charge_due += CHARGE_RATE * time.delta_secs();
+        let moved = (screen.charge_due as u8).min(from).min(BATTERY_CAPACITY - to);
+        screen.charge_due -= moved as f32;
+        match charge {
+            Charge::Personal => {
+                on_board.0 -= moved;
+                player.power += moved;
+            }
+            Charge::OnBoard => {
+                player.power -= moved;
+                on_board.0 += moved;
+            }
         }
     }
 }
 
-fn draw_terminal(
-    screen: Res<TerminalScreen>,
+fn draw_terminals(
+    players: Query<(&TerminalScreen, &Player, &PlayerParts)>,
     mut terminals: Query<&mut Tui, With<TerminalUi>>,
-    player: Single<&Player>,
     batteries: Query<&BatteryCharge>,
 ) {
+    for (screen, player, parts) in &players {
+        let Some(tui) = parts.terminal.and_then(|terminal| terminals.get_mut(terminal).ok()) else {
+            continue;
+        };
+        if screen.open {
+            draw_terminal(screen, tui, player, &batteries);
+        }
+    }
+}
+
+fn draw_terminal(screen: &TerminalScreen, mut tui: Mut<Tui>, player: &Player, batteries: &Query<&BatteryCharge>) {
     let entries = screen.menu.entries();
     let lines: Vec<Line> = entries.iter().enumerate()
         .map(|(index, (name, command))| {
@@ -269,26 +294,24 @@ fn draw_terminal(
         .collect();
     let on_board = screen.battery.and_then(|battery| batteries.get(battery).ok());
 
-    for mut tui in &mut terminals {
-        tui.draw(|frame| {
-            let menu = Paragraph::new(lines.clone()).block(Block::bordered().title("Terminal"));
-            let Some(on_board) = on_board else {
-                frame.render_widget(menu, frame.area());
-                return;
-            };
+    tui.draw(|frame| {
+        let menu = Paragraph::new(lines).block(Block::bordered().title("Terminal"));
+        let Some(on_board) = on_board else {
+            frame.render_widget(menu, frame.area());
+            return;
+        };
 
-            // The menu, then a gauge for each battery under it
-            let [menu_area, personal_area, on_board_area] = Layout::vertical([
-                Constraint::Length(entries.len() as u16 + 2),
-                Constraint::Length(3),
-                Constraint::Length(3),
-            ])
-            .areas(frame.area());
-            frame.render_widget(menu, menu_area);
-            frame.render_widget(battery_gauge("Personal battery", player.power), personal_area);
-            frame.render_widget(battery_gauge("On-board battery", on_board.0), on_board_area);
-        });
-    }
+        // The menu, then a gauge for each battery under it
+        let [menu_area, personal_area, on_board_area] = Layout::vertical([
+            Constraint::Length(entries.len() as u16 + 2),
+            Constraint::Length(3),
+            Constraint::Length(3),
+        ])
+        .areas(frame.area());
+        frame.render_widget(menu, menu_area);
+        frame.render_widget(battery_gauge("Personal battery", player.power), personal_area);
+        frame.render_widget(battery_gauge("On-board battery", on_board.0), on_board_area);
+    });
 }
 
 fn battery_gauge(title: &str, charge: u8) -> Gauge<'_> {
@@ -299,24 +322,19 @@ fn battery_gauge(title: &str, charge: u8) -> Gauge<'_> {
         .label(format!("{charge} / {BATTERY_CAPACITY}"))
 }
 
-pub(crate) fn terminal_is_open(screen: Res<TerminalScreen>) -> bool {
-    screen.open
-}
-
 pub struct TerminalScreenPlugin;
 
 impl Plugin for TerminalScreenPlugin {
     fn build(&self, app: &mut App) {
         // The menu is worked with the controller, so the plugin's own keyboard and mouse input is off
         app.add_plugins(TerminalPlugin::display_only())
-            .init_resource::<TerminalScreen>()
             .add_systems(Startup, load_terminal_font)
             .add_systems(Update, (
-                show_terminal.run_if(resource_changed::<TerminalScreen>),
-                choose_in_terminal.run_if(terminal_is_open),
-                charge_batteries.after(choose_in_terminal).run_if(terminal_is_open),
+                show_terminals,
+                choose_in_terminals,
+                charge_batteries.after(choose_in_terminals),
                 stretch_terminal,
-                draw_terminal.run_if(terminal_is_open).in_set(TerminalSystemSet::Render),
+                draw_terminals.in_set(TerminalSystemSet::Render),
             ));
     }
 }

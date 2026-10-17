@@ -25,9 +25,12 @@ use super::{
 /// Name of the world file the game starts in. Other worlds are named by the portals that lead into them.
 pub(crate) const DEEP_SPACE_NAME: &str = "deep-space";
 
-/// Every world is simulated all the time, but only one of them is shown.
+// The worlds are this far apart in bevy world units, see WorldId::origin
+const WORLD_SPACING: f32 = 10_000.;
+
+/// Every world is simulated all the time. Deep space is in the main view, and each player's minimap shows its world.
 /// Worlds are created while the game runs, and several can come from the same RUBE file.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(crate) struct WorldId(usize);
 
 impl WorldId {
@@ -39,6 +42,12 @@ impl WorldId {
     /// The id is the layer, and layer 1 is the HUD.
     pub(crate) fn render_layers(self) -> RenderLayers {
         RenderLayers::layer(self.0)
+    }
+
+    /// Where the world is drawn in bevy world units. Each world has its own place, so a camera looking at one
+    /// world never sees another, and the gizmos drawn for one world only show up in that world.
+    pub(crate) fn origin(self) -> Vec2 {
+        Vec2::X * self.0 as f32 * WORLD_SPACING
     }
 }
 
@@ -142,6 +151,8 @@ pub(crate) struct PhysicsWorld {
     pub(crate) interactables: Vec<InteractableDef>,
     /// Emptied by spawn_world
     pub(crate) spawns: Vec<Spawn>,
+    /// Where players spawn, if the world file has a spawn_player. Set by spawn_world.
+    pub(crate) player_spawn: Option<(B2vec2, f32)>,
     /// Box around the positions of the bodies in the world file, in meters
     pub(crate) area: Rect,
     /// The image in the world file, drawn behind everything in this world
@@ -208,6 +219,7 @@ impl PhysicsWorld {
             grips: HashMap::new(),
             interactables,
             spawns,
+            player_spawn: None,
             area,
             backdrop: rube_image(&json),
             debug_draw,

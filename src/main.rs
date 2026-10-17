@@ -7,7 +7,8 @@ mod player;
 mod terminal;
 mod tools;
 
-#[derive(Resource)]
+/// What a player's controller asks for in this frame. Filled in by read_gamepad.
+#[derive(Component, Default)]
 struct ControllerInput {
     movement: Vec2,
     /// Right stick. Zero while the player is not aiming.
@@ -18,6 +19,10 @@ struct ControllerInput {
     use_held: bool,
     /// True for the one frame Right trigger was pressed
     use_pressed: bool,
+    /// True for the one frame North (Y / triangle) was pressed
+    switch_equipment: bool,
+    /// True for the one frame South (A / cross) was pressed, outside the terminal. A debug tool.
+    kick: bool,
     /// 1 for the one frame D-pad down was pressed, -1 for D-pad up
     menu_move: i32,
     /// True for the one frame South (A / cross) was pressed
@@ -27,6 +32,11 @@ struct ControllerInput {
     zoom: f32
 }
 
+/// The gamepad entity that controls a player. It stays on the player while the controller is disconnected,
+/// so the same controller takes over again when it reconnects.
+#[derive(Component)]
+struct Controller(Entity);
+
 const STICK_DEADZONE: f32 = 0.2;
 
 const NATIVE: Vec2 = Vec2::new(2560., 1440.);
@@ -35,7 +45,6 @@ const HUD_WIDTH: f32 = 640.;
 
 fn main() {
     App::new()
-        .insert_resource(ControllerInput { movement: Vec2 { x: 0.1, y: 0. }, aim: Vec2::ZERO, interact: false, use_held: false, use_pressed: false, menu_move: 0, menu_select: false, menu_back: false, zoom: 0. })
         .add_plugins(DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
@@ -49,7 +58,7 @@ fn main() {
         .add_plugins((physics::PhysicsPlugin, player::PlayerPlugin, camera::CameraPlugin, interact::InteractPlugin, tools::ToolsPlugin, terminal::TerminalScreenPlugin))
         .add_systems(Startup, spawn_hud)
         // Before Update, so every system in Update sees the buttons pressed in this frame, and only in this frame
-        .add_systems(PreUpdate, read_gamepad.after(InputSystems))
+        .add_systems(PreUpdate, read_gamepads.after(InputSystems))
         .add_systems(Update, (
             toggle_fullscreen,
             on_resize_system,
@@ -70,54 +79,59 @@ fn spawn_hud(mut commands: Commands, asset_server: Res<AssetServer>) {
     ));
 }
 
-fn read_gamepad(
+/// Fills in the ControllerInput of every player from its own controller
+fn read_gamepads(
     gamepads: Query<&Gamepad>,
-    mut controller_input: ResMut<ControllerInput>,
+    mut players: Query<(&Controller, &mut ControllerInput, &terminal::TerminalScreen)>,
     zoom: Res<camera::ZoomEnabled>,
-    terminal: Res<terminal::TerminalScreen>,
 ) {
-    let just_pressed = |button| gamepads.iter().any(|gamepad| gamepad.just_pressed(button));
-    controller_input.menu_move = just_pressed(GamepadButton::DPadDown) as i32 - just_pressed(GamepadButton::DPadUp) as i32;
-    controller_input.menu_select = just_pressed(GamepadButton::South);
-    controller_input.menu_back = just_pressed(GamepadButton::East);
+    for (controller, mut controller_input, terminal) in &mut players {
+        // A disconnected controller leaves its player idle
+        let Ok(gamepad) = gamepads.get(controller.0) else {
+            *controller_input = ControllerInput::default();
+            continue;
+        };
+        *controller_input = read_gamepad(gamepad, terminal.open, zoom.enabled);
+    }
+}
+
+fn read_gamepad(gamepad: &Gamepad, terminal_open: bool, zoom_enabled: bool) -> ControllerInput {
+    let mut input = ControllerInput {
+        menu_move: gamepad.just_pressed(GamepadButton::DPadDown) as i32 - gamepad.just_pressed(GamepadButton::DPadUp) as i32,
+        menu_select: gamepad.just_pressed(GamepadButton::South),
+        menu_back: gamepad.just_pressed(GamepadButton::East),
+        ..default()
+    };
 
     // While the terminal is open the controller works its menu, and the player gets no input
-    if terminal.open {
-        controller_input.movement = Vec2::ZERO;
-        controller_input.aim = Vec2::ZERO;
-        controller_input.interact = false;
-        controller_input.use_held = false;
-        controller_input.use_pressed = false;
-        return;
+    if terminal_open {
+        return input;
     }
 
-    controller_input.interact = gamepads.iter().any(|gamepad| gamepad.just_pressed(GamepadButton::RightTrigger));
-    controller_input.use_held = gamepads.iter().any(|gamepad| gamepad.pressed(GamepadButton::RightTrigger2));
-    controller_input.use_pressed = gamepads.iter().any(|gamepad| gamepad.just_pressed(GamepadButton::RightTrigger2));
+    input.interact = gamepad.just_pressed(GamepadButton::RightTrigger);
+    input.use_held = gamepad.pressed(GamepadButton::RightTrigger2);
+    input.use_pressed = gamepad.just_pressed(GamepadButton::RightTrigger2);
+    input.switch_equipment = gamepad.just_pressed(GamepadButton::North);
+    input.kick = gamepad.just_pressed(GamepadButton::South);
 
-    for gamepad in &gamepads {
-        let mut left_stick = gamepad.left_stick();
-        if left_stick.length() < STICK_DEADZONE {
-            left_stick = Vec2::ZERO;
-        }
-        let dpad = gamepad.dpad();
-        let movement = if dpad != Vec2::ZERO { dpad } else { left_stick };
-
-        controller_input.movement = movement;
-
-        let mut right_stick = gamepad.right_stick();
-        if right_stick.length() < STICK_DEADZONE {
-            right_stick = Vec2::ZERO;
-        }
-        // The right stick either zooms or aims
-        if zoom.enabled {
-            controller_input.aim = Vec2::ZERO;
-            controller_input.zoom = right_stick.y;
-        } else {
-            controller_input.aim = right_stick;
-            controller_input.zoom = 0.;
-        }
+    let mut left_stick = gamepad.left_stick();
+    if left_stick.length() < STICK_DEADZONE {
+        left_stick = Vec2::ZERO;
     }
+    let dpad = gamepad.dpad();
+    input.movement = if dpad != Vec2::ZERO { dpad } else { left_stick };
+
+    let mut right_stick = gamepad.right_stick();
+    if right_stick.length() < STICK_DEADZONE {
+        right_stick = Vec2::ZERO;
+    }
+    // The right stick either zooms or aims
+    if zoom_enabled {
+        input.zoom = right_stick.y;
+    } else {
+        input.aim = right_stick;
+    }
+    input
 }
 
 fn on_resize_system(
