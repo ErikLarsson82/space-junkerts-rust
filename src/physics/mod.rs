@@ -10,7 +10,7 @@ mod world;
 
 pub(crate) use debug::PhysicsDebug;
 pub(crate) use spawn::{ASTEROID_A_PATH, Asteroid, AsteroidA, CARGO_MODULE_PATH, prefab_sprite, spawn_player, spawn_prefab};
-pub(crate) use world::{InWorld, InteractableDef, PhysicsWorld, PhysicsWorlds, UserData, WorldId};
+pub(crate) use world::{InWorld, InteractableDef, LinkKind, PhysicsWorld, PhysicsWorlds, UserData, WorldId};
 
 /// Screen pixels (on the 4x canvas) per box2d meter, so 20 px of 1x art is 1 m.
 /// A RUBE image has to be scaled to its 1x pixel height / 20 to be drawn at its own size.

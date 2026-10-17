@@ -8,8 +8,8 @@ use box2d_rs::{b2_body::{B2bodyType, BodyPtr}, b2_math::B2vec2};
 use crate::{
     ControllerInput,
     physics::{
-        self, ASTEROID_A_PATH, Asteroid, AsteroidA, InWorld, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds, UserData,
-        WorldId, meters_to_world, spawn_prefab, to_b2, to_vec2,
+        self, ASTEROID_A_PATH, Asteroid, AsteroidA, InWorld, LinkKind, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds,
+        UserData, WorldId, meters_to_world, spawn_prefab, to_b2, to_vec2,
     },
     player::{Equipment, Player},
 };
@@ -32,6 +32,25 @@ const CHUNK_SIDE: f32 = 0.25;
 const CHUNK_BACK_SPEED: f32 = 0.3;
 const CHUNK_SIDE_SPEED: f32 = 0.5;
 
+// The welder works on the first thing between the middle of the body and this point
+const WELDER_REACH: Vec2 = Vec2::new(0.45, 0.);
+// It welds that to another body this close to where it works, in meters
+const WELD_GAP: f32 = 0.45;
+// How long the welder has to work on the same seam to weld it
+const WELD_SECONDS: f32 = 1.;
+
+// A tether is tied to the first thing between the middle of the body and this point
+const TETHER_REACH: Vec2 = Vec2::new(0.45, 0.);
+// How long a tether is when it is stretched, in meters
+const TETHER_LENGTH: f32 = 1.5;
+// A tether holds this much pull for as long as it is asked to, in newtons. An astronaut towing pulls about 0.25 N.
+const TETHER_STRENGTH: f32 = 1.;
+// It snaps after being pulled harder than that for this long, in seconds. It recovers as fast when the pull lets up.
+const TETHER_STRAIN_SECONDS: f32 = 0.5;
+// How long the flash where a tether snapped is shown, and how big it gets in bevy world units
+const SNAP_SECONDS: f32 = 0.3;
+const SNAP_RADIUS: f32 = 16.;
+
 // The EMP pushes away every body this close, in meters
 const EMP_RADIUS: f32 = 2.;
 // Speed it gives a body right next to it, in m/s. It gets weaker further out.
@@ -40,12 +59,20 @@ const EMP_SPEED: f32 = 3.;
 const EMP_RING_SECONDS: f32 = 0.3;
 
 const EFFECT_COLOR: Color = Color::srgb(0.4, 0.9, 1.);
+const WELD_COLOR: Color = Color::srgb(1., 0.6, 0.2);
+const TETHER_COLOR: Color = Color::srgb(0.9, 0.9, 0.7);
+// A tether turns this color as it strains towards snapping
+const TETHER_STRAINED_COLOR: Color = Color::srgb(1., 0.15, 0.1);
+// Size of the mark a weld leaves, in bevy world units
+const WELD_MARK_RADIUS: f32 = 5.;
 
 /// What draw_tool_effects shows for a player, in bevy world units
 #[derive(Component, Default)]
 pub(crate) struct ToolEffects {
     /// Where the drill is drilling
     drill_hit: Option<Vec2>,
+    /// Where the welder is welding
+    weld_hit: Option<Vec2>,
     /// Where the EMP went off, and how many seconds ago
     blast: Option<(Vec2, f32)>,
 }
@@ -57,35 +84,73 @@ pub(crate) struct DrillProgress {
     seconds: f32,
 }
 
+/// The ends of the tethers that snapped lately, in bevy world units, with how many seconds ago
+#[derive(Resource, Default)]
+struct TetherSnaps(Vec<(Vec2, Vec2, f32)>);
+
+/// How long a player's welder has been working on the seam it is on, see weld
+#[derive(Component, Default)]
+pub(crate) struct WeldProgress(f32);
+
 /// A point relative to a body -> the world of the body
 fn from_body(body: &BodyPtr<UserData>, point: Vec2) -> B2vec2 {
     body.borrow().get_world_point(to_b2(point))
 }
 
-/// Right trigger uses what is in the player's hands: the drill runs while it is held, the EMP goes off
-/// when it is pressed, and empty hands hold on to what is in front of them while it is held
+/// Right trigger uses what is in the player's hands: the drill and the welder run while it is held, the EMP
+/// goes off and the tether is tied when it is pressed, and empty hands hold on to what is in front of them while
+/// it is held
 fn use_tools(
     mut worlds: NonSendMut<PhysicsWorlds>,
-    mut players: Query<(Entity, &mut Player, &InWorld, &Transform, &ControllerInput, &mut ToolEffects)>,
+    time: Res<Time>,
+    mut players: Query<(
+        Entity, &mut Player, &InWorld, &Transform, &ControllerInput, &mut ToolEffects, &mut WeldProgress,
+    )>,
 ) {
-    for (entity, mut player, in_world, transform, controller_input, mut effects) in &mut players {
-        use_tool(&mut worlds, entity, &mut player, in_world, transform, controller_input, &mut effects);
+    // Players are not welded to anything
+    let player_entities: Vec<Entity> = players.iter().map(|(entity, ..)| entity).collect();
+    for (entity, mut player, in_world, transform, controller_input, mut effects, mut weld_progress) in &mut players {
+        let world = worlds.get_mut(in_world.0);
+        let player_bodies: Vec<BodyPtr<UserData>> =
+            player_entities.iter().filter_map(|player| world.bodies.get(player).cloned()).collect();
+        use_tool(
+            world, entity, &mut player, in_world.0, transform, controller_input, &mut effects, &mut weld_progress,
+            &player_bodies, time.delta_secs(),
+        );
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn use_tool(
-    worlds: &mut PhysicsWorlds,
+    world: &mut PhysicsWorld,
     entity: Entity,
     player: &mut Player,
-    in_world: &InWorld,
+    id: WorldId,
     transform: &Transform,
     controller_input: &ControllerInput,
     effects: &mut ToolEffects,
+    weld_progress: &mut WeldProgress,
+    player_bodies: &[BodyPtr<UserData>],
+    dt: f32,
 ) {
-    let world = worlds.get_mut(in_world.0);
     let Some(body) = world.bodies.get(&entity).cloned() else {
         return;
     };
+
+    effects.weld_hit = None;
+    if player.in_hands == Some(Equipment::Welder) && controller_input.use_held {
+        weld(world, entity, &body, id, player_bodies, dt, weld_progress, effects);
+    } else {
+        weld_progress.0 = 0.;
+    }
+
+    if player.in_hands == Some(Equipment::Tether) && controller_input.use_pressed {
+        use_tether(world, entity, &body);
+    }
+    // East (B / circle) lets go of the tether the player is holding, whatever is in its hands
+    if controller_input.cancel && let Some(index) = world.tether_to(&body) {
+        world.unlink(index);
+    }
 
     // Keeps trying for as long as the trigger is held, so the player can drift up to something and catch it
     let hold = player.in_hands.is_none() && controller_input.use_held;
@@ -99,8 +164,8 @@ fn use_tool(
 
     let active = match player.in_hands {
         None => false,
-        Some(Equipment::Battery | Equipment::Schematic) => false,
-        Some(Equipment::Drill) => controller_input.use_held,
+        Some(Equipment::Battery | Equipment::Schematic | Equipment::Tether) => false,
+        Some(Equipment::Drill | Equipment::Welder) => controller_input.use_held,
         // Stays active until its animation has played, see animate_player
         Some(Equipment::Emp) => {
             if controller_input.use_pressed && !player.active {
@@ -112,6 +177,92 @@ fn use_tool(
     };
     if player.active != active {
         player.active = active;
+    }
+}
+
+/// Works on where the thing in front of the player meets another body, and welds the two together once it has
+/// worked there for WELD_SECONDS.
+#[allow(clippy::too_many_arguments)]
+fn weld(
+    world: &mut PhysicsWorld,
+    entity: Entity,
+    body: &BodyPtr<UserData>,
+    id: WorldId,
+    player_bodies: &[BodyPtr<UserData>],
+    dt: f32,
+    progress: &mut WeldProgress,
+    effects: &mut ToolEffects,
+) {
+    let from = body.borrow().get_position();
+    //let is_player = |body: &BodyPtr<UserData>| player_bodies.iter().any(|player| Rc::ptr_eq(player, body));
+    // .filter(|(target, _)| !is_player(target))
+    // players can be welded LOL
+    let seam = world.ray_cast(entity, from, from_body(body, WELDER_REACH))
+        .and_then(|(target, point)| {
+            let except: Vec<&BodyPtr<UserData>> = player_bodies.iter().chain([&target]).collect();
+            let other = world.body_near(point, WELD_GAP, &except)?;
+            (!world.is_welded(&target, &other)).then_some((target, other, point))
+        });
+    let Some((target, other, point)) = seam else {
+        progress.0 = 0.;
+        return;
+    };
+
+    effects.weld_hit = Some(meters_to_world(id, to_vec2(point)));
+    progress.0 += dt;
+    if progress.0 >= WELD_SECONDS {
+        progress.0 = 0.;
+        world.weld(target, other, point);
+    }
+}
+
+/// Without a tether, ties one to what is in front of the player, with the other end on the player.
+/// With one, ties its end to what is in front of the player instead, or lets go of it if nothing is there.
+fn use_tether(world: &mut PhysicsWorld, entity: Entity, body: &BodyPtr<UserData>) {
+    let from = body.borrow().get_position();
+    let hit = world.ray_cast(entity, from, from_body(body, TETHER_REACH));
+    match (world.tether_to(body), hit) {
+        (None, Some((target, point))) => world.tether(target, body.clone(), point, from, TETHER_LENGTH),
+        (Some(index), Some((target, point))) => {
+            // Both ends on the same body would tie nothing together
+            if Rc::ptr_eq(&world.links[index].a, &target) {
+                return;
+            }
+            let link = world.unlink(index);
+            let (at_a, _) = link.ends();
+            world.tether(link.a, target, at_a, point, TETHER_LENGTH);
+        }
+        (Some(index), None) => {
+            world.unlink(index);
+        }
+        (None, None) => {}
+    }
+}
+
+/// Strains every tether that was pulled harder than TETHER_STRENGTH, and snaps it once it has been for
+/// TETHER_STRAIN_SECONDS. After the step, so the pull is from the step just taken, and joints are not destroyed
+/// during it.
+fn strain_tethers(mut worlds: NonSendMut<PhysicsWorlds>, time: Res<Time>, mut snaps: ResMut<TetherSnaps>) {
+    let dt = time.delta_secs();
+    if dt == 0. {
+        return;
+    }
+    for (id, world) in worlds.worlds.iter_mut() {
+        let mut snapped = Vec::new();
+        for (index, link) in world.links.iter_mut().enumerate() {
+            if link.kind != LinkKind::Tether {
+                continue;
+            }
+            link.strain = if link.pull(1. / dt) > TETHER_STRENGTH { link.strain + dt } else { (link.strain - dt).max(0.) };
+            if link.strain >= TETHER_STRAIN_SECONDS {
+                snapped.push(index);
+            }
+        }
+        // From the back, so the indices of the ones left to snap stay the same
+        for index in snapped.into_iter().rev() {
+            let (a, b) = world.unlink(index).ends();
+            snaps.0.push((meters_to_world(*id, to_vec2(a)), meters_to_world(*id, to_vec2(b)), 0.));
+        }
     }
 }
 
@@ -208,12 +359,47 @@ fn drill_once(
     Some((target, point, direction))
 }
 
-/// Placeholders until there is art: sparks where the drill hits and a ring where the EMP went off
-fn draw_tool_effects(time: Res<Time>, mut players: Query<&mut ToolEffects>, mut gizmos: Gizmos) {
+/// Placeholders until there is art: sparks where the drill and the welder hit, a ring where the EMP went off,
+/// a mark on every weld and a line for every tether
+fn draw_tool_effects(
+    time: Res<Time>,
+    worlds: NonSend<PhysicsWorlds>,
+    mut players: Query<&mut ToolEffects>,
+    mut snaps: ResMut<TetherSnaps>,
+    mut gizmos: Gizmos,
+) {
+    for (id, world) in &worlds.worlds {
+        for link in &world.links {
+            let (a, b) = link.ends();
+            let (a, b) = (meters_to_world(*id, to_vec2(a)), meters_to_world(*id, to_vec2(b)));
+            match link.kind {
+                LinkKind::Weld => {
+                    gizmos.circle_2d(a, WELD_MARK_RADIUS, WELD_COLOR);
+                }
+                LinkKind::Tether => {
+                    let strain = (link.strain / TETHER_STRAIN_SECONDS).min(1.);
+                    gizmos.line_2d(a, b, TETHER_COLOR.mix(&TETHER_STRAINED_COLOR, strain));
+                }
+            }
+        }
+    }
+
+    snaps.0.retain_mut(|(a, b, seconds)| {
+        *seconds += time.delta_secs();
+        let progress = *seconds / SNAP_SECONDS;
+        let color = TETHER_STRAINED_COLOR.with_alpha(1. - progress);
+        gizmos.circle_2d(*a, SNAP_RADIUS * progress, color);
+        gizmos.circle_2d(*b, SNAP_RADIUS * progress, color);
+        progress < 1.
+    });
+
     for mut effects in &mut players {
         if let Some(position) = effects.drill_hit {
             // A new size every frame makes it flicker
             gizmos.circle_2d(position, 4. + fastrand::f32() * 8., EFFECT_COLOR);
+        }
+        if let Some(position) = effects.weld_hit {
+            gizmos.circle_2d(position, 2. + fastrand::f32() * 6., WELD_COLOR);
         }
 
         if let Some((position, seconds)) = &mut effects.blast {
@@ -232,7 +418,8 @@ pub struct ToolsPlugin;
 
 impl Plugin for ToolsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(FixedUpdate, drill.before(physics::step_physics))
+        app.init_resource::<TetherSnaps>()
+            .add_systems(FixedUpdate, (drill.before(physics::step_physics), strain_tethers.after(physics::step_physics)))
             .add_systems(Update, (use_tools, draw_tool_effects));
     }
 }

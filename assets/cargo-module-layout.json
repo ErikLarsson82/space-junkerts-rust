@@ -17,53 +17,6 @@
 					{
 						"center" : 
 						{
-							"x" : 0.001181244850158691,
-							"y" : -0.003006219863891602
-						},
-						"radius" : 0.1830663681030273
-					},
-					"customProperties" : 
-					[
-						
-						{
-							"name" : "portal_to",
-							"string" : "deep-space"
-						}
-					],
-					"density" : 1,
-					"friction" : 0.2,
-					"name" : "portal_fixture",
-					"sensor" : true
-				},
-				
-				{
-					"circle" : 
-					{
-						"center" : 
-						{
-							"x" : 3.053952932357788,
-							"y" : -0.8621683120727539
-						},
-						"radius" : 0.2619006335735321
-					},
-					"customProperties" : 
-					[
-						
-						{
-							"bool" : true,
-							"name" : "cargo"
-						}
-					],
-					"density" : 1,
-					"friction" : 0.2,
-					"name" : "cargo_fixture"
-				},
-				
-				{
-					"circle" : 
-					{
-						"center" : 
-						{
 							"x" : 3.048919677734375,
 							"y" : -0.1273190975189209
 						},
@@ -110,6 +63,29 @@
 					{
 						"center" : 
 						{
+							"x" : 3.053952932357788,
+							"y" : -0.8621683120727539
+						},
+						"radius" : 0.2619006335735321
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"bool" : true,
+							"name" : "cargo"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "cargo_fixture"
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
 							"x" : 3.446543693542480,
 							"y" : -2.976118087768555
 						},
@@ -125,7 +101,31 @@
 					],
 					"density" : 1,
 					"friction" : 0.2,
-					"name" : "fixture0"
+					"name" : "terminal_fixture"
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : 0.001181244850158691,
+							"y" : -0.003006219863891602
+						},
+						"radius" : 0.1830663681030273
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "portal_to",
+							"string" : "deep-space"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "portal_fixture",
+					"sensor" : true
 				}
 			],
 			"linearVelocity" : 0,

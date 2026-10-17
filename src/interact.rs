@@ -365,10 +365,29 @@ pub(crate) fn interact(
                 // What was focused is in the world the player just left
                 focus.0 = None;
             }
-            Action::Cargo => inventory.open(target),
-            Action::Battery(_) => terminal.open_battery(target),
-            Action::Terminal => terminal.open_terminal(),
+            Action::Cargo => {
+                stop(&worlds, entity, in_world.0);
+                inventory.open(target);
+            }
+            Action::Battery(_) => {
+                stop(&worlds, entity, in_world.0);
+                terminal.open_battery(target);
+            }
+            Action::Terminal => {
+                stop(&worlds, entity, in_world.0);
+                terminal.open_terminal();
+            }
         }
+    }
+}
+
+/// A player stops dead when it opens the screen of a panel (a terminal, battery or cargo spot), so it doesn't drift
+/// off while working it. It gets no input while the screen is open, so it stays put unless something bumps into it.
+fn stop(worlds: &PhysicsWorlds, entity: Entity, id: WorldId) {
+    if let Some(body) = worlds.get(id).bodies.get(&entity) {
+        let mut body = body.borrow_mut();
+        body.set_linear_velocity(B2vec2::zero());
+        body.set_angular_velocity(0.);
     }
 }
 

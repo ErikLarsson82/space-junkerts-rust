@@ -43,13 +43,6 @@
     
     {
       "class" : "fixture",
-      "displayName" : "battery",
-      "name" : "battery",
-      "type" : "int"
-    },
-    
-    {
-      "class" : "fixture",
       "displayName" : "portal_to",
       "name" : "portal_to",
       "type" : "string"
@@ -64,15 +57,22 @@
     
     {
       "class" : "fixture",
-      "displayName" : "terminal",
-      "name" : "terminal",
-      "type" : "bool"
+      "displayName" : "battery",
+      "name" : "battery",
+      "type" : "int"
     },
     
     {
       "class" : "fixture",
       "displayName" : "cargo",
       "name" : "cargo",
+      "type" : "bool"
+    },
+    
+    {
+      "class" : "fixture",
+      "displayName" : "terminal",
+      "name" : "terminal",
       "type" : "bool"
     }
   ],
@@ -585,7 +585,7 @@
             "density" : 1,
             "friction" : 0.2,
             "id" : 13,
-            "name" : "fixture0",
+            "name" : "terminal_fixture",
             "shapes" : 
             [
               

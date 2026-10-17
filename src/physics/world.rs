@@ -3,12 +3,13 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use bevy::{camera::visibility::RenderLayers, prelude::*};
 use box2d_rs::{
     b2_body::BodyPtr,
+    b2_collision::B2AABB,
     b2_fixture::FixturePtr,
     b2_joint::{B2JointDefEnum, B2jointPtr},
     b2_math::B2vec2,
     b2_world::{B2world, B2worldPtr},
     b2rs_common::UserDataType,
-    joints::b2_revolute_joint::B2revoluteJointDef,
+    joints::{b2_distance_joint::B2distanceJointDef, b2_revolute_joint::B2revoluteJointDef, b2_weld_joint::B2weldJointDef},
 };
 use serde_json::Value;
 
@@ -17,7 +18,7 @@ use crate::interact::Action;
 use super::{
     debug::{DebugDrawBuffer, attach_debug_draw},
     rube::{RubeAction, RubeImage, create_body, interactables_json, json_f32, json_vec2, load_json, rube_image},
-    to_vec2,
+    to_b2, to_vec2,
 };
 
 /// Name of the world file the game starts in. Other worlds are named by the portals that lead into them.
@@ -114,6 +115,44 @@ pub(crate) struct Grip {
     held: BodyPtr<UserData>,
 }
 
+/// What holds the two bodies of a link together
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum LinkKind {
+    /// Rigid, they move as one
+    Weld,
+    /// A rope, slack until it is stretched to its length. Electricity is meant to go along it later.
+    Tether,
+}
+
+/// A joint the players made between two bodies
+pub(crate) struct Link {
+    pub(crate) kind: LinkKind,
+    joint: B2jointPtr<UserData>,
+    pub(crate) a: BodyPtr<UserData>,
+    pub(crate) b: BodyPtr<UserData>,
+    /// Where it is attached to each body, relative to the body
+    local_a: B2vec2,
+    local_b: B2vec2,
+    /// Seconds a tether has been pulled harder than it holds, less the time since. See strain_tethers.
+    pub(crate) strain: f32,
+}
+
+impl Link {
+    /// Where it is attached to each body, in world meters
+    pub(crate) fn ends(&self) -> (B2vec2, B2vec2) {
+        (self.a.borrow().get_world_point(self.local_a), self.b.borrow().get_world_point(self.local_b))
+    }
+
+    /// How hard the joint pulled the bodies together in the last step, in newtons. `inv_dt` is 1 / the step.
+    pub(crate) fn pull(&self, inv_dt: f32) -> f32 {
+        self.joint.borrow().get_reaction_force(inv_dt).length()
+    }
+
+    fn joins(&self, a: &BodyPtr<UserData>, b: &BodyPtr<UserData>) -> bool {
+        (Rc::ptr_eq(&self.a, a) && Rc::ptr_eq(&self.b, b)) || (Rc::ptr_eq(&self.a, b) && Rc::ptr_eq(&self.b, a))
+    }
+}
+
 pub(crate) struct PhysicsWorld {
     /// The RUBE file it was made from, without folder and extension
     pub(crate) name: String,
@@ -122,6 +161,7 @@ pub(crate) struct PhysicsWorld {
     pub(crate) bodies: HashMap<Entity, BodyPtr<UserData>>,
     /// By the entity that is holding on
     grips: HashMap<Entity, Grip>,
+    pub(crate) links: Vec<Link>,
     /// The interactables in the world file, with their centers in world meters. Emptied by spawn_world.
     pub(crate) interactables: Vec<InteractableDef>,
     /// Emptied by spawn_world
@@ -192,6 +232,7 @@ impl PhysicsWorld {
             world,
             bodies: HashMap::new(),
             grips: HashMap::new(),
+            links: Vec::new(),
             interactables,
             spawns,
             player_spawn: None,
@@ -208,6 +249,7 @@ impl PhysicsWorld {
         if let Some(body) = self.bodies.remove(&entity) {
             // Box2d destroys the joints of a body along with it
             self.grips.retain(|holder, grip| *holder != entity && !Rc::ptr_eq(&grip.held, &body));
+            self.links.retain(|link| !Rc::ptr_eq(&link.a, &body) && !Rc::ptr_eq(&link.b, &body));
             self.world.borrow_mut().destroy_body(body);
         }
     }
@@ -257,6 +299,80 @@ impl PhysicsWorld {
         if let Some(grip) = self.grips.remove(&entity) {
             self.world.borrow_mut().destroy_joint(grip.joint);
         }
+    }
+
+    /// A solid body other than the ones in `except` that is within `radius` of a point, all in meters
+    pub(crate) fn body_near(&self, point: B2vec2, radius: f32, except: &[&BodyPtr<UserData>]) -> Option<BodyPtr<UserData>> {
+        // Points on two rings round the point, and the point itself
+        let samples: Vec<B2vec2> = std::iter::once(point)
+            .chain((0..16).map(|i| {
+                let ring = if i % 2 == 0 { radius } else { radius / 2. };
+                point + to_b2(Vec2::from_angle(i as f32 / 16. * std::f32::consts::TAU) * ring)
+            }))
+            .collect();
+        let aabb = B2AABB {
+            lower_bound: point - B2vec2::new(radius, radius),
+            upper_bound: point + B2vec2::new(radius, radius),
+        };
+        let mut found = None;
+        let callback = |fixture: FixturePtr<UserData>| {
+            let fixture = fixture.borrow();
+            let body = fixture.get_body();
+            if fixture.is_sensor() || except.iter().any(|except| Rc::ptr_eq(except, &body)) {
+                return true;
+            }
+            if samples.iter().any(|sample| fixture.test_point(*sample)) {
+                found = Some(body);
+                // Stops the query
+                return false;
+            }
+            true
+        };
+        self.world.borrow().query_aabb(callback, aabb);
+        found
+    }
+
+    pub(crate) fn is_welded(&self, a: &BodyPtr<UserData>, b: &BodyPtr<UserData>) -> bool {
+        self.links.iter().any(|link| link.kind == LinkKind::Weld && link.joins(a, b))
+    }
+
+    /// Joins two bodies rigidly the way they are now, at a point in world meters. Must not be called during a step.
+    pub(crate) fn weld(&mut self, a: BodyPtr<UserData>, b: BodyPtr<UserData>, at: B2vec2) {
+        let mut joint_def = B2weldJointDef::default();
+        joint_def.initialize(a.clone(), b.clone(), at);
+        let joint = self.world.borrow_mut().create_joint(&B2JointDefEnum::WeldJoint(joint_def));
+        let (local_a, local_b) = (a.borrow().get_local_point(at), b.borrow().get_local_point(at));
+        self.links.push(Link { kind: LinkKind::Weld, joint, a, b, local_a, local_b, strain: 0. });
+    }
+
+    /// Ties two bodies together with a rope of `length` meters, from a point in world meters on each.
+    /// Must not be called during a step.
+    pub(crate) fn tether(&mut self, a: BodyPtr<UserData>, b: BodyPtr<UserData>, at_a: B2vec2, at_b: B2vec2, length: f32) {
+        let mut joint_def = B2distanceJointDef::default();
+        joint_def.initialize(a.clone(), b.clone(), at_a, at_b);
+        // Any length up to the full rope, and no spring in between
+        joint_def.length = length;
+        joint_def.min_length = 0.;
+        joint_def.max_length = length;
+        joint_def.stiffness = 0.;
+        joint_def.damping = 0.;
+        // What is tied together still bumps into each other
+        joint_def.base.collide_connected = true;
+        let joint = self.world.borrow_mut().create_joint(&B2JointDefEnum::DistanceJoint(joint_def));
+        let (local_a, local_b) = (a.borrow().get_local_point(at_a), b.borrow().get_local_point(at_b));
+        self.links.push(Link { kind: LinkKind::Tether, joint, a, b, local_a, local_b, strain: 0. });
+    }
+
+    /// The index of the tether whose second end is on `body`
+    pub(crate) fn tether_to(&self, body: &BodyPtr<UserData>) -> Option<usize> {
+        self.links.iter().position(|link| link.kind == LinkKind::Tether && Rc::ptr_eq(&link.b, body))
+    }
+
+    /// Takes away a link, and gives it back. Must not be called during a step.
+    pub(crate) fn unlink(&mut self, index: usize) -> Link {
+        let link = self.links.remove(index);
+        self.world.borrow_mut().destroy_joint(link.joint.clone());
+        link
     }
 
     pub(crate) fn step(&self, dt: f32) {

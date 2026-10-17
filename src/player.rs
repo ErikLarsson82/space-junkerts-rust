@@ -8,7 +8,7 @@ use crate::{
     physics::{self, InWorld, PhysicsWorlds, to_b2},
     terminal::TerminalScreen,
     inventory::InventoryScreen,
-    tools::{DrillProgress, ToolEffects},
+    tools::{DrillProgress, ToolEffects, WeldProgress},
 };
 
 pub(crate) const ASTRONAUT_PATH: &str = "assets/astronaut.json";
@@ -37,11 +37,15 @@ pub(crate) enum Equipment {
     Battery,
     /// Placed as a construction site, see construction.rs
     Schematic,
+    /// Joins two bodies where they meet, see tools.rs
+    Welder,
+    /// Ties two bodies together with a rope, see tools.rs
+    Tether,
 }
 
 /// Its sprite is chosen by animate_player. Everything else a player needs comes along with it.
 #[derive(Component)]
-#[require(Sprite, ControllerInput, Focus, TerminalScreen, InventoryScreen, ToolEffects, DrillProgress)]
+#[require(Sprite, ControllerInput, Focus, TerminalScreen, InventoryScreen, ToolEffects, DrillProgress, WeldProgress)]
 pub(crate) struct Player {
     /// 0 to MAX_PLAYERS - 1, in the order the players joined. Picks its minimap slot.
     pub(crate) number: usize,
@@ -84,6 +88,8 @@ struct PlayerSprites {
     emp: Handle<Image>,
     battery: Handle<Image>,
     schematic: Handle<Image>,
+    welder: Handle<Image>,
+    tether: Handle<Image>,
     drill_active: SpriteSheet,
     emp_active: SpriteSheet,
 }
@@ -107,6 +113,8 @@ fn load_player_sprites(
         emp: asset_server.load("4x/astronaut-emp-idle.png"),
         battery: asset_server.load("4x/astronaut-battery-power.png"),
         schematic: asset_server.load("4x/astronaut-schematic.png"),
+        welder: asset_server.load("4x/astronaut-welder.png"),
+        tether: asset_server.load("4x/astronaut-tether.png"),
         drill_active,
         emp_active,
     });
@@ -188,7 +196,9 @@ fn switch_equipment(mut players: Query<(&mut Player, &ControllerInput)>) {
             Some(Equipment::Drill) => Some(Equipment::Emp),
             Some(Equipment::Emp) => Some(Equipment::Battery),
             Some(Equipment::Battery) => Some(Equipment::Schematic),
-            Some(Equipment::Schematic) => None,
+            Some(Equipment::Schematic) => Some(Equipment::Welder),
+            Some(Equipment::Welder) => Some(Equipment::Tether),
+            Some(Equipment::Tether) => None,
         };
         player.active = false;
     }
@@ -222,6 +232,8 @@ fn animate_players(time: Res<Time>, sprites: Res<PlayerSprites>, mut players: Qu
                 (None, _) => (&sprites.idle, None),
                 (Some(Equipment::Battery), _) => (&sprites.battery, None),
                 (Some(Equipment::Schematic), _) => (&sprites.schematic, None),
+                (Some(Equipment::Welder), _) => (&sprites.welder, None),
+                (Some(Equipment::Tether), _) => (&sprites.tether, None),
                 (Some(Equipment::Drill), false) => (&sprites.drill, None),
                 (Some(Equipment::Emp), false) => (&sprites.emp, None),
                 (Some(Equipment::Drill), true) => (&sprites.drill_active.image, Some(&sprites.drill_active)),
