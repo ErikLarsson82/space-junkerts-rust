@@ -48,9 +48,7 @@ pub(crate) fn create_body(world: &B2worldPtr<UserData>, json: &Value) -> BodyPtr
         awake: json["awake"].as_bool().unwrap_or(true),
         fixed_rotation: json["fixedRotation"].as_bool().unwrap_or(false),
         bullet: json["bullet"].as_bool().unwrap_or(false),
-        user_data: Some(BodyData {
-            test_value: json_custom_bool(json, "test_value"),
-        }),
+        user_data: Some(BodyData::default()),
         ..default()
     };
     let body = B2world::create_body(world.clone(), &body_def);

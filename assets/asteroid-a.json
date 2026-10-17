@@ -1,0 +1,127 @@
+
+{
+	"allowSleep" : true,
+	"autoClearForces" : true,
+	"body" : 
+	[
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"fixture" : 
+			[
+				
+				{
+					"density" : 0.1164228394627571,
+					"friction" : 0.2,
+					"name" : "asteroid-b-body",
+					"polygon" : 
+					{
+						"vertices" : 
+						{
+							"x" : 
+							[
+								0.1511356681585312,
+								0.149646595120430,
+								-0.04922928288578987,
+								-0.1521305143833160,
+								0.002310321899130940
+							],
+							"y" : 
+							[
+								-0.1496758460998535,
+								0.1511328518390656,
+								0.1487485617399216,
+								0.02080612815916538,
+								-0.1499634981155396
+							]
+						}
+					}
+				}
+			],
+			"linearVelocity" : 0,
+			"massData-I" : 0.000105493760202080,
+			"massData-center" : 
+			{
+				"x" : 0.02883899770677090,
+				"y" : 0.007078363094478846
+			},
+			"massData-mass" : 0.008244474418461323,
+			"name" : "asteroid-a-body",
+			"position" : 0,
+			"type" : 2
+		}
+	],
+	"collisionbitplanes" : 
+	{
+		"names" : 
+		[
+			"bitplane1",
+			"bitplane2",
+			"bitplane3",
+			"bitplane4",
+			"bitplane5",
+			"bitplane6",
+			"bitplane7",
+			"bitplane8",
+			"bitplane9",
+			"bitplane10",
+			"bitplane11",
+			"bitplane12",
+			"bitplane13",
+			"bitplane14",
+			"bitplane15",
+			"bitplane16",
+			"bitplane17",
+			"bitplane18",
+			"bitplane19",
+			"bitplane20",
+			"bitplane21",
+			"bitplane22",
+			"bitplane23",
+			"bitplane24",
+			"bitplane25",
+			"bitplane26",
+			"bitplane27",
+			"bitplane28",
+			"bitplane29",
+			"bitplane30",
+			"bitplane31",
+			"bitplane32"
+		]
+	},
+	"continuousPhysics" : true,
+	"gravity" : 
+	{
+		"x" : 0,
+		"y" : -10
+	},
+	"image" : 
+	[
+		
+		{
+			"aspectScale" : 1,
+			"body" : -1,
+			"center" : 0,
+			"corners" : 
+			{
+				"x" : [ -0.15, 0.15, 0.15, -0.15 ],
+				"y" : [ -0.15, -0.15, 0.15, 0.15 ]
+			},
+			"file" : "1x/asteroid-a.png",
+			"filter" : 0,
+			"glDrawElements" : [ 0, 1, 2, 2, 3, 0 ],
+			"glTexCoordPointer" : [ 0.0, 0.0, 1, 0.0, 1, 1, 0.0, 1 ],
+			"glVertexPointer" : [ -0.15, -0.15, 0.15, -0.15, 0.15, 0.15, -0.15, 0.15 ],
+			"name" : "image0",
+			"opacity" : 0.5,
+			"scale" : 0.3
+		}
+	],
+	"positionIterations" : 3,
+	"stepsPerSecond" : 60.0,
+	"subStepping" : false,
+	"velocityIterations" : 8,
+	"warmStarting" : true
+}

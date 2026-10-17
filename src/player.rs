@@ -7,7 +7,7 @@ use crate::{
     interact::{self, Focus},
     physics::{self, InWorld, PhysicsWorlds, to_b2},
     terminal::TerminalScreen,
-    tools::ToolEffects,
+    tools::{DrillProgress, ToolEffects},
 };
 
 pub(crate) const ASTRONAUT_PATH: &str = "assets/astronaut.json";
@@ -33,12 +33,14 @@ const FRAME_SECONDS: f32 = 0.1;
 pub(crate) enum Equipment {
     Drill,
     Emp,
-    Battery
+    Battery,
+    /// Placed as a construction site, see construction.rs
+    Schematic,
 }
 
 /// Its sprite is chosen by animate_player. Everything else a player needs comes along with it.
 #[derive(Component)]
-#[require(Sprite, ControllerInput, Focus, TerminalScreen, ToolEffects)]
+#[require(Sprite, ControllerInput, Focus, TerminalScreen, ToolEffects, DrillProgress)]
 pub(crate) struct Player {
     /// 0 to MAX_PLAYERS - 1, in the order the players joined. Picks its minimap slot.
     pub(crate) number: usize,
@@ -46,13 +48,15 @@ pub(crate) struct Player {
     /// What is in its hands is being used, see use_tool
     pub(crate) active: bool,
     pub(crate) power: u8,
+    /// Carries a schematic, which is in the Y cycle until it is placed
+    pub(crate) schematic: bool,
     /// How long the current animation frame has been shown
     frame_seconds: f32,
 }
 
 impl Player {
     fn new(number: usize) -> Self {
-        Self { number, in_hands: Some(Equipment::Drill), active: false, power: 0, frame_seconds: 0. }
+        Self { number, in_hands: Some(Equipment::Schematic), active: false, power: 0, schematic: true, frame_seconds: 0. }
     }
 }
 
@@ -79,6 +83,7 @@ struct PlayerSprites {
     drill: Handle<Image>,
     emp: Handle<Image>,
     battery: Handle<Image>,
+    schematic: Handle<Image>,
     drill_active: SpriteSheet,
     emp_active: SpriteSheet,
 }
@@ -101,6 +106,7 @@ fn load_player_sprites(
         drill: asset_server.load("4x/astronaut-drill-idle.png"),
         emp: asset_server.load("4x/astronaut-emp-idle.png"),
         battery: asset_server.load("4x/astronaut-battery-power.png"),
+        schematic: asset_server.load("4x/astronaut-schematic.png"),
         drill_active,
         emp_active,
     });
@@ -177,7 +183,8 @@ fn switch_equipment(mut players: Query<(&mut Player, &ControllerInput)>) {
             continue;
         }
         player.in_hands = match player.in_hands {
-            None => Some(Equipment::Drill),
+            None if player.schematic => Some(Equipment::Schematic),
+            None | Some(Equipment::Schematic) => Some(Equipment::Drill),
             Some(Equipment::Drill) => Some(Equipment::Emp),
             Some(Equipment::Emp) => Some(Equipment::Battery),
             Some(Equipment::Battery) => None,
@@ -213,6 +220,7 @@ fn animate_players(time: Res<Time>, sprites: Res<PlayerSprites>, mut players: Qu
             let (image, sheet) = match (player.in_hands, player.active) {
                 (None, _) => (&sprites.idle, None),
                 (Some(Equipment::Battery), _) => (&sprites.battery, None),
+                (Some(Equipment::Schematic), _) => (&sprites.schematic, None),
                 (Some(Equipment::Drill), false) => (&sprites.drill, None),
                 (Some(Equipment::Emp), false) => (&sprites.emp, None),
                 (Some(Equipment::Drill), true) => (&sprites.drill_active.image, Some(&sprites.drill_active)),

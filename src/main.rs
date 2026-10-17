@@ -1,6 +1,7 @@
 use bevy::{camera::visibility::RenderLayers, input::InputSystems, prelude::*, sprite::Anchor, window::{PrimaryWindow, WindowMode, WindowResized, WindowResolution}};
 
 mod camera;
+mod construction;
 mod interact;
 mod physics;
 mod player;
@@ -23,6 +24,8 @@ struct ControllerInput {
     switch_equipment: bool,
     /// True for the one frame South (A / cross) was pressed, outside the terminal. A debug tool.
     kick: bool,
+    /// True for the one frame East (B / circle) was pressed, outside the terminal
+    cancel: bool,
     /// 1 for the one frame D-pad down was pressed, -1 for D-pad up
     menu_move: i32,
     /// True for the one frame South (A / cross) was pressed
@@ -55,7 +58,7 @@ fn main() {
                     }),
                     ..default()
                 }),)
-        .add_plugins((physics::PhysicsPlugin, player::PlayerPlugin, camera::CameraPlugin, interact::InteractPlugin, tools::ToolsPlugin, terminal::TerminalScreenPlugin))
+        .add_plugins((physics::PhysicsPlugin, player::PlayerPlugin, camera::CameraPlugin, interact::InteractPlugin, tools::ToolsPlugin, terminal::TerminalScreenPlugin, construction::ConstructionPlugin))
         .add_systems(Startup, spawn_hud)
         // Before Update, so every system in Update sees the buttons pressed in this frame, and only in this frame
         .add_systems(PreUpdate, read_gamepads.after(InputSystems))
@@ -113,6 +116,7 @@ fn read_gamepad(gamepad: &Gamepad, terminal_open: bool, zoom_enabled: bool) -> C
     input.use_pressed = gamepad.just_pressed(GamepadButton::RightTrigger2);
     input.switch_equipment = gamepad.just_pressed(GamepadButton::North);
     input.kick = gamepad.just_pressed(GamepadButton::South);
+    input.cancel = gamepad.just_pressed(GamepadButton::East);
 
     let mut left_stick = gamepad.left_stick();
     if left_stick.length() < STICK_DEADZONE {

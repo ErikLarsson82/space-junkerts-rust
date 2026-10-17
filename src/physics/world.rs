@@ -3,12 +3,10 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use bevy::{camera::visibility::RenderLayers, prelude::*};
 use box2d_rs::{
     b2_body::BodyPtr,
-    b2_contact::B2contactDynTrait,
     b2_fixture::FixturePtr,
     b2_joint::{B2JointDefEnum, B2jointPtr},
     b2_math::B2vec2,
     b2_world::{B2world, B2worldPtr},
-    b2_world_callbacks::B2contactListener,
     b2rs_common::UserDataType,
     joints::b2_revolute_joint::B2revoluteJointDef,
 };
@@ -55,10 +53,11 @@ impl WorldId {
 #[derive(Component)]
 pub(crate) struct InWorld(pub(crate) WorldId);
 
-/// RUBE custom properties of a body
+/// What a body knows about the game
 #[derive(Default, Clone, Debug)]
 pub(crate) struct BodyData {
-    pub(crate) test_value: bool,
+    /// The entity the body drives. Set by load_prefab, the bodies of a world file have no entity.
+    pub(crate) entity: Option<Entity>,
 }
 
 #[derive(Default, Clone)]
@@ -67,30 +66,6 @@ impl UserDataType for UserData {
     type Fixture = ();
     type Body = BodyData;
     type Joint = ();
-}
-
-/// Notes when two bodies that both have test_value set start touching
-#[derive(Default)]
-pub(crate) struct TestValueContactListener {
-    pub(crate) collided: bool,
-}
-
-impl B2contactListener<UserData> for TestValueContactListener {
-    fn begin_contact(&mut self, contact: &mut dyn B2contactDynTrait<UserData>) {
-        let contact = contact.get_base();
-        let has_test_value = |fixture: FixturePtr<UserData>| {
-            // Portal sensors stick out of their body and should not count as touching it
-            if fixture.borrow().is_sensor() {
-                return false;
-            }
-            let body = fixture.borrow().get_body();
-            let data = body.borrow().get_user_data();
-            data.is_some_and(|data| data.test_value)
-        };
-        if has_test_value(contact.get_fixture_a()) && has_test_value(contact.get_fixture_b()) {
-            self.collided = true;
-        }
-    }
 }
 
 /// A body named spawn_* in a world file. It marks a place and is not created as a body.
@@ -293,21 +268,15 @@ impl PhysicsWorld {
 pub(crate) struct PhysicsWorlds {
     pub(crate) worlds: HashMap<WorldId, PhysicsWorld>,
     next_id: usize,
-    pub(crate) test_value_contacts: Rc<RefCell<TestValueContactListener>>,
 }
 
 impl PhysicsWorlds {
     /// Only deep space exists at the start, the other worlds are created by the things spawned in it
     pub(crate) fn load() -> Self {
         let deep_space = PhysicsWorld::load(DEEP_SPACE_NAME, None);
-
-        let test_value_contacts = Rc::new(RefCell::new(TestValueContactListener::default()));
-        deep_space.world.borrow_mut().set_contact_listener(test_value_contacts.clone());
-
         Self {
             worlds: HashMap::from([(WorldId::DEEP_SPACE, deep_space)]),
             next_id: WorldId::FIRST_CREATED,
-            test_value_contacts,
         }
     }
 
@@ -350,6 +319,10 @@ impl PhysicsWorlds {
         let world = self.get_mut(id);
         let body = create_body(&world.world, body_json);
         body.borrow_mut().set_transform(position, angle);
+        // So whatever touches the body can tell which entity it touched
+        let mut data = body.borrow().get_user_data().unwrap_or_default();
+        data.entity = Some(entity);
+        body.borrow_mut().set_user_data(&data);
         world.bodies.insert(entity, body);
         Some(Prefab { image, interactables })
     }

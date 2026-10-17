@@ -7,7 +7,10 @@ use box2d_rs::{b2_body::{B2bodyType, BodyPtr}, b2_math::B2vec2};
 
 use crate::{
     ControllerInput,
-    physics::{self, InWorld, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds, UserData, meters_to_world, to_b2, to_vec2},
+    physics::{
+        self, ASTEROID_A_PATH, Asteroid, AsteroidA, InWorld, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds, UserData,
+        WorldId, meters_to_world, spawn_prefab, to_b2, to_vec2,
+    },
     player::{Equipment, Player},
 };
 
@@ -19,6 +22,15 @@ const HANDS_REACH: Vec2 = Vec2::new(0.3, 0.);
 const DRILL_REACH: Vec2 = Vec2::new(0.45, 0.);
 // How hard the drill pushes on what it is drilling, in newtons
 const DRILL_FORCE: f32 = 2.;
+// How long the drill has to work on the big asteroid to break off an asteroid-a
+const DRILL_SECONDS_PER_CHUNK: f32 = 1.5;
+// Where a chunk breaks off, from where the drill hits: back towards the astronaut and out to one side, in meters.
+// To the side so it doesn't land on the astronaut, which is right behind the drill.
+const CHUNK_BACK: f32 = 0.2;
+const CHUNK_SIDE: f32 = 0.25;
+// Speed a chunk drifts off with, back and to the side, in m/s. On top of the speed of the asteroid where it broke off.
+const CHUNK_BACK_SPEED: f32 = 0.3;
+const CHUNK_SIDE_SPEED: f32 = 0.5;
 
 // The EMP pushes away every body this close, in meters
 const EMP_RADIUS: f32 = 2.;
@@ -36,6 +48,13 @@ pub(crate) struct ToolEffects {
     drill_hit: Option<Vec2>,
     /// Where the EMP went off, and how many seconds ago
     blast: Option<(Vec2, f32)>,
+}
+
+/// How long a player's drill has been working on the big asteroid it is on, see drill
+#[derive(Component, Default)]
+pub(crate) struct DrillProgress {
+    target: Option<Entity>,
+    seconds: f32,
 }
 
 /// A point relative to a body -> the world of the body
@@ -80,7 +99,7 @@ fn use_tool(
 
     let active = match player.in_hands {
         None => false,
-        Some(Equipment::Battery) => false,
+        Some(Equipment::Battery | Equipment::Schematic) => false,
         Some(Equipment::Drill) => controller_input.use_held,
         // Stays active until its animation has played, see animate_player
         Some(Equipment::Emp) => {
@@ -119,26 +138,74 @@ fn emp_blast(world: &PhysicsWorld, own: &BodyPtr<UserData>) {
     }
 }
 
-/// Runs before each step, so the push of the drill is applied once per step
-fn drill(worlds: NonSend<PhysicsWorlds>, mut players: Query<(Entity, &Player, &InWorld, &mut ToolEffects)>) {
-    for (entity, player, in_world, mut effects) in &mut players {
+/// Runs before each step, so the push of the drill is applied once per step.
+/// Drilling the big asteroid breaks off an asteroid-a every now and then.
+fn drill(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut worlds: NonSendMut<PhysicsWorlds>,
+    time: Res<Time>,
+    mut players: Query<(Entity, &Player, &InWorld, &mut ToolEffects, &mut DrillProgress)>,
+    asteroids: Query<(), With<Asteroid>>,
+) {
+    // The world, position and velocity of each chunk to break off, spawned once the worlds are no longer borrowed
+    let mut chunks: Vec<(WorldId, Vec2, Vec2)> = Vec::new();
+
+    for (entity, player, in_world, mut effects, mut progress) in &mut players {
         effects.drill_hit = None;
-        if player.in_hands != Some(Equipment::Drill) || !player.active {
-            continue;
+        let drilled = drill_once(&worlds, entity, player, in_world.0, &mut effects);
+        let asteroid = drilled.as_ref().and_then(|(target, ..)| {
+            let entity = target.borrow().get_user_data()?.entity?;
+            asteroids.contains(entity).then_some(entity)
+        });
+        if asteroid.is_none() || progress.target != asteroid {
+            *progress = DrillProgress { target: asteroid, seconds: 0. };
         }
-        let world = worlds.get(in_world.0);
-        let Some(body) = world.bodies.get(&entity) else {
+        let Some((target, point, direction)) = drilled.filter(|_| asteroid.is_some()) else {
             continue;
         };
 
-        let from = body.borrow().get_position();
-        let to = from_body(body, DRILL_REACH);
-        if let Some((target, point)) = world.ray_cast(entity, from, to) {
-            let direction = (to_vec2(to) - to_vec2(from)).normalize();
-            target.borrow_mut().apply_force(to_b2(direction * DRILL_FORCE), point, true);
-            effects.drill_hit = Some(meters_to_world(in_world.0, to_vec2(point)));
+        progress.seconds += time.delta_secs();
+        if progress.seconds >= DRILL_SECONDS_PER_CHUNK {
+            progress.seconds -= DRILL_SECONDS_PER_CHUNK;
+            let side = direction.perp() * if fastrand::bool() { 1. } else { -1. };
+            let position = to_vec2(point) - direction * CHUNK_BACK + side * CHUNK_SIDE;
+            let velocity = to_vec2(target.borrow().get_linear_velocity_from_world_point(point))
+                - direction * CHUNK_BACK_SPEED + side * CHUNK_SIDE_SPEED;
+            chunks.push((in_world.0, position, velocity));
         }
     }
+
+    for (id, position, velocity) in chunks {
+        let angle = fastrand::f32() * std::f32::consts::TAU;
+        let chunk = spawn_prefab(&mut commands, &asset_server, &mut worlds, id, ASTEROID_A_PATH, to_b2(position), angle, AsteroidA);
+        if let Some(chunk) = chunk {
+            worlds.get(id).bodies[&chunk].borrow_mut().set_linear_velocity(to_b2(velocity));
+        }
+    }
+}
+
+/// Pushes on what the player's drill is on, if it is running. Gives what it hit, where, and the direction it drills in.
+fn drill_once(
+    worlds: &PhysicsWorlds,
+    entity: Entity,
+    player: &Player,
+    id: WorldId,
+    effects: &mut ToolEffects,
+) -> Option<(BodyPtr<UserData>, B2vec2, Vec2)> {
+    if player.in_hands != Some(Equipment::Drill) || !player.active {
+        return None;
+    }
+    let world = worlds.get(id);
+    let body = world.bodies.get(&entity)?;
+
+    let from = body.borrow().get_position();
+    let to = from_body(body, DRILL_REACH);
+    let (target, point) = world.ray_cast(entity, from, to)?;
+    let direction = (to_vec2(to) - to_vec2(from)).normalize();
+    target.borrow_mut().apply_force(to_b2(direction * DRILL_FORCE), point, true);
+    effects.drill_hit = Some(meters_to_world(id, to_vec2(point)));
+    Some((target, point, direction))
 }
 
 /// Placeholders until there is art: sparks where the drill hits and a ring where the EMP went off

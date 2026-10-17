@@ -10,25 +10,30 @@ use crate::{
 
 use super::{
     PIXELS_PER_METER, meters_to_world,
-    rube::RubeImage,
+    rube::{RubeImage, load_json, rube_image},
     sync_bodies, to_b2, to_vec2,
     world::{InWorld, PhysicsWorlds, Spawn, WorldId},
 };
 
 const ASTEROID_PATH: &str = "assets/asteroid.json";
+pub(crate) const ASTEROID_A_PATH: &str = "assets/asteroid-a.json";
 const SHIP_ALPHA_PATH: &str = "assets/ship-alpha.json";
-const CARGO_MODULE_PATH: &str = "assets/cargo-module.json";
+pub(crate) const CARGO_MODULE_PATH: &str = "assets/cargo-module.json";
 
 // Closest a new cargo module is placed to the edge of deep space, in meters
 const SPAWN_MARGIN: f32 = 1.;
 // Players spawn this far apart, side by side from the spawn point, in meters
 const PLAYER_SPACING: f32 = 0.5;
+// Where the asteroid-a are at the start, from the player spawn point, in meters. Below where the players spawn.
+const START_ASTEROID_A_OFFSETS: [Vec2; 2] = [Vec2::new(0.25, -1.3), Vec2::new(1.25, -1.3)];
 
+/// The big asteroid, which the drill breaks asteroid-a off of
 #[derive(Component)]
-pub(crate) struct ShipAlpha;
+pub(crate) struct Asteroid;
 
+/// A small chunk of asteroid, which is what constructions are built from
 #[derive(Component)]
-struct Asteroid;
+pub(crate) struct AsteroidA;
 
 /// Sized from the RUBE image so the art always lines up with its fixtures
 fn image_sprite(asset_server: &AssetServer, image: &RubeImage) -> Sprite {
@@ -39,8 +44,21 @@ fn image_sprite(asset_server: &AssetServer, image: &RubeImage) -> Sprite {
     }
 }
 
+/// The sprite spawn_prefab draws the body of a RUBE file with, for drawing it where it has no body
+pub(crate) fn prefab_sprite(asset_server: &AssetServer, path: &str) -> Option<Sprite> {
+    rube_image(&load_json(path)).map(|image| image_sprite(asset_server, &image))
+}
+
 fn spawn_deep_space(mut commands: Commands, asset_server: Res<AssetServer>, mut worlds: NonSendMut<PhysicsWorlds>) {
     spawn_world(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE);
+
+    // Enough to build the schematic the players start with. Later the drill makes them.
+    if let Some((position, _)) = worlds.get(WorldId::DEEP_SPACE).player_spawn {
+        for offset in START_ASTEROID_A_OFFSETS {
+            let at = position + to_b2(offset);
+            spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, ASTEROID_A_PATH, at, 0., AsteroidA);
+        }
+    }
 }
 
 /// Creates the entities of a world: a backdrop, and whatever its spawn points ask for
@@ -69,7 +87,7 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
                 spawn_prefab(commands, asset_server, worlds, id, ASTEROID_PATH, position, angle, Asteroid);
             }
             "spawn_ship_alpha" => {
-                spawn_prefab(commands, asset_server, worlds, id, SHIP_ALPHA_PATH, position, angle, ShipAlpha);
+                spawn_prefab(commands, asset_server, worlds, id, SHIP_ALPHA_PATH, position, angle, ());
             }
             "spawn_cargo_module" => {
                 spawn_prefab(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, ());
@@ -80,7 +98,7 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
 }
 
 /// Spawns an entity for a RUBE file's body, and the world inside it if it has a portal
-fn spawn_prefab(
+pub(crate) fn spawn_prefab(
     commands: &mut Commands,
     asset_server: &AssetServer,
     worlds: &mut PhysicsWorlds,

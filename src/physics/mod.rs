@@ -9,7 +9,7 @@ mod spawn;
 mod world;
 
 pub(crate) use debug::PhysicsDebug;
-pub(crate) use spawn::spawn_player;
+pub(crate) use spawn::{ASTEROID_A_PATH, Asteroid, AsteroidA, CARGO_MODULE_PATH, prefab_sprite, spawn_player, spawn_prefab};
 pub(crate) use world::{InWorld, InteractableDef, PhysicsWorld, PhysicsWorlds, UserData, WorldId};
 
 /// Screen pixels (on the 4x canvas) per box2d meter, so 20 px of 1x art is 1 m.
@@ -36,23 +36,9 @@ pub(crate) fn world_to_meters(id: WorldId, p: Vec2) -> Vec2 {
     Vec2::new(p.x + NATIVE.x / 2., p.y - NATIVE.y / 2.) / PIXELS_PER_METER
 }
 
-pub(crate) fn step_physics(
-    mut commands: Commands,
-    mut worlds: NonSendMut<PhysicsWorlds>,
-    time: Res<Time>,
-    ship_alphas: Query<(Entity, &InWorld), With<spawn::ShipAlpha>>,
-) {
+pub(crate) fn step_physics(worlds: NonSend<PhysicsWorlds>, time: Res<Time>) {
     for world in worlds.worlds.values() {
         world.step(time.delta_secs());
-    }
-
-    // Bodies can't be destroyed inside the contact callback, so it is done after the step
-    let collided = std::mem::take(&mut worlds.test_value_contacts.borrow_mut().collided);
-    if collided {
-        for (entity, in_world) in &ship_alphas {
-            worlds.get_mut(in_world.0).remove(entity);
-            commands.entity(entity).despawn();
-        }
     }
 }
 

@@ -42,20 +42,6 @@
   [
     
     {
-      "class" : "body",
-      "displayName" : "test_value",
-      "name" : "test_value",
-      "type" : "bool"
-    },
-    
-    {
-      "class" : "body",
-      "displayName" : "portal_to",
-      "name" : "portal_to",
-      "type" : "string"
-    },
-    
-    {
       "class" : "fixture",
       "displayName" : "portal_to",
       "name" : "portal_to",
@@ -91,14 +77,6 @@
         "angle" : 0,
         "angularVelocity" : 0,
         "awake" : true,
-        "customProperties" : 
-        [
-          
-          {
-            "bool" : true,
-            "name" : "test_value"
-          }
-        ],
         "fixture" : 
         [
           

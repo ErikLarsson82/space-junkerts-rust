@@ -9,14 +9,6 @@
 			"angle" : 0,
 			"angularVelocity" : 0,
 			"awake" : true,
-			"customProperties" : 
-			[
-				
-				{
-					"bool" : true,
-					"name" : "test_value"
-				}
-			],
 			"fixture" : 
 			[
 				

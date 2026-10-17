@@ -46,13 +46,6 @@
       "displayName" : "portal_to",
       "name" : "portal_to",
       "type" : "string"
-    },
-    
-    {
-      "class" : "body",
-      "displayName" : "test_value",
-      "name" : "test_value",
-      "type" : "bool"
     }
   ],
   "metaworld" : 
@@ -84,14 +77,6 @@
         "angle" : 0,
         "angularVelocity" : 0,
         "awake" : true,
-        "customProperties" : 
-        [
-          
-          {
-            "bool" : true,
-            "name" : "test_value"
-          }
-        ],
         "fixture" : 
         [
           
