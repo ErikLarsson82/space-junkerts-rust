@@ -8,6 +8,7 @@ use crate::{
     physics::{self, InWorld, PhysicsWorlds, to_b2},
     terminal::TerminalScreen,
     inventory::InventoryScreen,
+    storage::{ASTRONAUT_CAPACITY, RawStorage},
     tools::{DrillProgress, ToolEffects, WeldProgress},
 };
 
@@ -41,11 +42,14 @@ pub(crate) enum Equipment {
     Welder,
     /// Ties two bodies together with a rope, see tools.rs
     Tether,
+    /// Pulls raw materials in and stores them, see tools.rs
+    Box,
 }
 
 /// Its sprite is chosen by animate_player. Everything else a player needs comes along with it.
 #[derive(Component)]
-#[require(Sprite, ControllerInput, Focus, TerminalScreen, InventoryScreen, ToolEffects, DrillProgress, WeldProgress)]
+#[require(Sprite, ControllerInput, Focus, TerminalScreen, InventoryScreen, ToolEffects, DrillProgress, WeldProgress,
+    RawStorage = RawStorage::new(ASTRONAUT_CAPACITY))]
 pub(crate) struct Player {
     /// 0 to MAX_PLAYERS - 1, in the order the players joined. Picks its minimap slot.
     pub(crate) number: usize,
@@ -84,12 +88,14 @@ struct SpriteSheet {
 #[derive(Resource)]
 struct PlayerSprites {
     idle: Handle<Image>,
+    grabbing: Handle<Image>,
     drill: Handle<Image>,
     emp: Handle<Image>,
     battery: Handle<Image>,
     schematic: Handle<Image>,
     welder: Handle<Image>,
     tether: Handle<Image>,
+    material_box: Handle<Image>,
     drill_active: SpriteSheet,
     emp_active: SpriteSheet,
 }
@@ -109,12 +115,14 @@ fn load_player_sprites(
 
     commands.insert_resource(PlayerSprites {
         idle: asset_server.load("4x/astronaut-idle.png"),
+        grabbing: asset_server.load("4x/astronaut-grabbing.png"),
         drill: asset_server.load("4x/astronaut-drill-idle.png"),
         emp: asset_server.load("4x/astronaut-emp-idle.png"),
         battery: asset_server.load("4x/astronaut-battery-power.png"),
         schematic: asset_server.load("4x/astronaut-schematic.png"),
         welder: asset_server.load("4x/astronaut-welder.png"),
         tether: asset_server.load("4x/astronaut-tether.png"),
+        material_box: asset_server.load("4x/astronaut-box.png"),
         drill_active,
         emp_active,
     });
@@ -198,7 +206,8 @@ fn switch_equipment(mut players: Query<(&mut Player, &ControllerInput)>) {
             Some(Equipment::Battery) => Some(Equipment::Schematic),
             Some(Equipment::Schematic) => Some(Equipment::Welder),
             Some(Equipment::Welder) => Some(Equipment::Tether),
-            Some(Equipment::Tether) => None,
+            Some(Equipment::Tether) => Some(Equipment::Box),
+            Some(Equipment::Box) => None,
         };
         player.active = false;
     }
@@ -229,11 +238,13 @@ fn animate_players(time: Res<Time>, sprites: Res<PlayerSprites>, mut players: Qu
         // The frame time above changes it every frame while animating, so the sprite is only swapped when it differs.
         if player.is_changed() {
             let (image, sheet) = match (player.in_hands, player.active) {
-                (None, _) => (&sprites.idle, None),
+                (None, false) => (&sprites.idle, None),
+                (None, true) => (&sprites.grabbing, None),
                 (Some(Equipment::Battery), _) => (&sprites.battery, None),
                 (Some(Equipment::Schematic), _) => (&sprites.schematic, None),
                 (Some(Equipment::Welder), _) => (&sprites.welder, None),
                 (Some(Equipment::Tether), _) => (&sprites.tether, None),
+                (Some(Equipment::Box), _) => (&sprites.material_box, None),
                 (Some(Equipment::Drill), false) => (&sprites.drill, None),
                 (Some(Equipment::Emp), false) => (&sprites.emp, None),
                 (Some(Equipment::Drill), true) => (&sprites.drill_active.image, Some(&sprites.drill_active)),

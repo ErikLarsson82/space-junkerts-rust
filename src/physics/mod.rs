@@ -9,13 +9,19 @@ mod spawn;
 mod world;
 
 pub(crate) use debug::PhysicsDebug;
-pub(crate) use spawn::{ASTEROID_A_PATH, Asteroid, AsteroidA, CARGO_MODULE_PATH, prefab_sprite, spawn_player, spawn_prefab};
+pub(crate) use spawn::{
+    ASTEROID_A_PATH, Asteroid, AsteroidA, CARGO_MODULE_PATH, CargoModule, RawMaterial, prefab_sprite, spawn_player, spawn_prefab,
+};
 pub(crate) use world::{InWorld, InteractableDef, LinkKind, PhysicsWorld, PhysicsWorlds, UserData, WorldId};
 
 /// Screen pixels (on the 4x canvas) per box2d meter, so 20 px of 1x art is 1 m.
 /// A RUBE image has to be scaled to its 1x pixel height / 20 to be drawn at its own size.
 pub(crate) const PIXELS_PER_METER: f32 = 80.;
 const STEPS_PER_SECOND: f64 = 60.;
+/// The space cloud slows everything down until it stops, so nothing floats around forever.
+/// The damping it adds to the speed and the turning of every body, per second. 0 turns it off.
+/// At 0.5 a body loses about 40% of its speed each second, and an astronaut's top speed is 10 m/s.
+pub(crate) const SPACE_DRAG: f32 = 0.5;
 
 pub(crate) fn to_vec2(v: B2vec2) -> Vec2 {
     Vec2::new(v.x, v.y)

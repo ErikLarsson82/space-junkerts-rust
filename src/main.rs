@@ -6,6 +6,7 @@ mod interact;
 mod inventory;
 mod physics;
 mod player;
+mod storage;
 mod terminal;
 mod tools;
 

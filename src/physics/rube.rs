@@ -13,7 +13,7 @@ use box2d_rs::{
 use serde_json::Value;
 
 use super::{
-    PIXELS_PER_METER, to_vec2,
+    PIXELS_PER_METER, SPACE_DRAG, to_vec2,
     world::{BodyData, UserData},
 };
 
@@ -43,8 +43,9 @@ pub(crate) fn create_body(world: &B2worldPtr<UserData>, json: &Value) -> BodyPtr
         angle: json_f32(&json["angle"]),
         linear_velocity: json_vec2(&json["linearVelocity"]),
         angular_velocity: json_f32(&json["angularVelocity"]),
-        linear_damping: json_f32(&json["linearDamping"]),
-        angular_damping: json_f32(&json["angularDamping"]),
+        // On top of what the body has in RUBE
+        linear_damping: json_f32(&json["linearDamping"]) + SPACE_DRAG,
+        angular_damping: json_f32(&json["angularDamping"]) + SPACE_DRAG,
         awake: json["awake"].as_bool().unwrap_or(true),
         fixed_rotation: json["fixedRotation"].as_bool().unwrap_or(false),
         bullet: json["bullet"].as_bool().unwrap_or(false),

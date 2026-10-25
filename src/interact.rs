@@ -205,14 +205,16 @@ fn shown(show: bool) -> Visibility {
 
 /// Puts each player's crosshair next to it, in the direction of its right stick
 fn aim_crosshairs(
-    players: Query<(&Transform, &InWorld, &ControllerInput, &PlayerParts), Without<Crosshair>>,
+    players: Query<(&Player, &Transform, &InWorld, &ControllerInput, &PlayerParts), Without<Crosshair>>,
     mut crosshairs: Query<(&mut Transform, &mut Visibility, &mut RenderLayers), With<Crosshair>>,
 ) {
-    for (player_transform, in_world, controller_input, parts) in &players {
+    for (player, player_transform, in_world, controller_input, parts) in &players {
         let Ok((mut transform, mut visibility, mut layers)) = crosshairs.get_mut(parts.crosshair) else {
             continue;
         };
-        let aiming = controller_input.aim != Vec2::ZERO;
+        // No crosshair while grabbing with empty hands, which also means nothing is focused to interact with
+        let grabbing = player.in_hands.is_none() && player.active;
+        let aiming = controller_input.aim != Vec2::ZERO && !grabbing;
         visibility.set_if_neq(shown(aiming));
         if aiming {
             let offset = controller_input.aim.normalize() * CROSSHAIR_DISTANCE * PIXELS_PER_METER;
@@ -375,7 +377,11 @@ pub(crate) fn interact(
             }
             Action::Terminal => {
                 stop(&worlds, entity, in_world.0);
-                terminal.open_terminal();
+                // The terminal is inside the ship module whose portal leads into this world
+                let module = interactables.iter()
+                    .find(|(interactable, ..)| interactable.action == Action::Portal(in_world.0))
+                    .and_then(|(.., parent)| parent.map(ChildOf::parent));
+                terminal.open_terminal(module);
             }
         }
     }

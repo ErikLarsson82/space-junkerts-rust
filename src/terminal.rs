@@ -12,10 +12,16 @@ use ratatui::{
     layout::{Constraint, Layout},
     style::{Style, Stylize},
     text::Line,
-    widgets::{Block, Gauge, Paragraph},
+    widgets::{Block, Gauge, LineGauge, Paragraph},
 };
 
-use crate::{ControllerInput, interact::BatteryCharge, player::{Player, PlayerParts}};
+use crate::{
+    ControllerInput,
+    interact::BatteryCharge,
+    physics::RawMaterial,
+    player::{Player, PlayerParts},
+    storage::RawStorage,
+};
 
 // Height of a character on the screen, in pixels
 const FONT_PX: u32 = 24;
@@ -32,6 +38,10 @@ enum Menu {
     Folder,
     /// The screen of an on-board battery, see TerminalScreen::battery
     Battery,
+    /// What the player carries. Has no entries, back returns from it.
+    AstronautInventory,
+    /// What the ship module the terminal is in stores, see TerminalScreen::module
+    ModuleInventory,
 }
 
 /// Which battery is being charged, from the other one
@@ -61,6 +71,8 @@ impl Menu {
             Menu::Root => &[
                 ("Open folder", Command::Open(Menu::Folder)),
                 ("Log 4", Command::Log),
+                ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
+                ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
             ],
             Menu::Folder => &[
                 ("Log 1", Command::Log),
@@ -71,6 +83,7 @@ impl Menu {
                 ("Charge personal battery", Command::Charge(Charge::Personal)),
                 ("Charge on-board battery", Command::Charge(Charge::OnBoard)),
             ],
+            Menu::AstronautInventory | Menu::ModuleInventory => &[],
         }
     }
 }
@@ -86,6 +99,8 @@ pub(crate) struct TerminalScreen {
     parents: Vec<(Menu, usize)>,
     /// The interactable of the on-board battery the screen belongs to, with a BatteryCharge
     battery: Option<Entity>,
+    /// The ship module the terminal is in, with a RawStorage
+    module: Option<Entity>,
     charging: Option<Charge>,
     /// Charge that is due to move but is less than a whole unit yet
     charge_due: f32,
@@ -93,14 +108,14 @@ pub(crate) struct TerminalScreen {
 
 impl Default for TerminalScreen {
     fn default() -> Self {
-        Self { open: false, menu: Menu::Root, selected: 0, parents: Vec::new(), battery: None, charging: None, charge_due: 0. }
+        Self { open: false, menu: Menu::Root, selected: 0, parents: Vec::new(), battery: None, module: None, charging: None, charge_due: 0. }
     }
 }
 
 impl TerminalScreen {
-    /// Opens a terminal at the top of the root menu
-    pub(crate) fn open_terminal(&mut self) {
-        *self = Self { open: true, ..default() };
+    /// Opens a terminal at the top of the root menu, in the ship module `module` if it is in one
+    pub(crate) fn open_terminal(&mut self, module: Option<Entity>) {
+        *self = Self { open: true, module, ..default() };
     }
 
     /// Opens the screen of an on-board battery
@@ -191,12 +206,12 @@ fn choose_in_terminals(mut players: Query<(&ControllerInput, &mut TerminalScreen
 fn choose_in_terminal(controller_input: &ControllerInput, screen: &mut TerminalScreen) {
     let entries = screen.menu.entries();
 
-    if controller_input.menu_move.y != 0 {
+    if controller_input.menu_move.y != 0 && !entries.is_empty() {
         let moved = screen.selected as i32 + controller_input.menu_move.y;
         screen.selected = moved.rem_euclid(entries.len() as i32) as usize;
     }
 
-    if controller_input.menu_select {
+    if controller_input.menu_select && !entries.is_empty() {
         let (name, command) = entries[screen.selected];
         match command {
             Command::Open(menu) => {
@@ -265,17 +280,71 @@ fn charge_batteries(
 }
 
 fn draw_terminals(
-    players: Query<(&TerminalScreen, &Player, &PlayerParts)>,
+    players: Query<(&TerminalScreen, &Player, &RawStorage, &PlayerParts)>,
     mut terminals: Query<&mut Tui, With<TerminalUi>>,
     batteries: Query<&BatteryCharge>,
+    storages: Query<&RawStorage>,
 ) {
-    for (screen, player, parts) in &players {
+    for (screen, player, carried, parts) in &players {
         let Some(tui) = parts.terminal.and_then(|terminal| terminals.get_mut(terminal).ok()) else {
             continue;
         };
-        if screen.open {
-            draw_terminal(screen, tui, player, &batteries);
+        if !screen.open {
+            continue;
         }
+        match screen.menu {
+            Menu::AstronautInventory => draw_inventory(tui, "Astronaut inventory", Some(carried)),
+            Menu::ModuleInventory => {
+                let stored = screen.module.and_then(|module| storages.get(module).ok());
+                draw_inventory(tui, "Ship module inventory", stored);
+            }
+            _ => draw_terminal(screen, tui, player, &batteries),
+        }
+    }
+}
+
+/// A bar for each raw material, and one for how full the storage is. `storage` is None when there is nothing to show.
+fn draw_inventory(mut tui: Mut<Tui>, title: &str, storage: Option<&RawStorage>) {
+    tui.draw(|frame| {
+        let block = Block::bordered().title(title);
+        let inside = block.inner(frame.area());
+        frame.render_widget(block, frame.area());
+        let Some(storage) = storage else {
+            frame.render_widget(Paragraph::new("No ship module connected."), inside);
+            return;
+        };
+
+        let [materials_area, _, total_area] = Layout::vertical([
+            Constraint::Length(RawMaterial::ALL.len() as u16),
+            Constraint::Length(1),
+            Constraint::Length(3),
+        ])
+        .areas(inside);
+        let rows = Layout::vertical([Constraint::Length(1); RawMaterial::ALL.len()]).split(materials_area);
+        for (material, row) in RawMaterial::ALL.into_iter().zip(rows.iter()) {
+            let count = storage.count(material);
+            let gauge = LineGauge::default()
+                .filled_style(Style::new().cyan())
+                .ratio(count as f64 / storage.capacity() as f64)
+                .label(format!("{:<20}{count:>4}", material_name(material)));
+            frame.render_widget(gauge, *row);
+        }
+
+        let (total, capacity) = (storage.total(), storage.capacity());
+        let gauge = Gauge::default()
+            .block(Block::bordered().title(if storage.is_full() { "Storage (full)" } else { "Storage" }))
+            .gauge_style(if storage.is_full() { Style::new().red() } else { Style::new().green() })
+            .ratio(total as f64 / capacity as f64)
+            .label(format!("{total} / {capacity}"));
+        frame.render_widget(gauge, total_area);
+    });
+}
+
+fn material_name(material: RawMaterial) -> &'static str {
+    match material {
+        RawMaterial::ElectronicCircuit => "Electronic circuits",
+        RawMaterial::Metal => "Metal",
+        RawMaterial::Ice => "Ice",
     }
 }
 

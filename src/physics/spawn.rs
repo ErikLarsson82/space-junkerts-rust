@@ -6,6 +6,8 @@ use box2d_rs::b2_math::B2vec2;
 use crate::{
     interact::{self, Action},
     player::ASTRONAUT_PATH,
+    tools::DrillHits,
+    storage::{CARGO_MODULE_CAPACITY, RawStorage},
 };
 
 use super::{
@@ -19,6 +21,9 @@ const ASTEROID_PATH: &str = "assets/asteroid.json";
 pub(crate) const ASTEROID_A_PATH: &str = "assets/asteroid-a.json";
 const SHIP_ALPHA_PATH: &str = "assets/ship-alpha.json";
 pub(crate) const CARGO_MODULE_PATH: &str = "assets/cargo-module.json";
+const ELECTRONIC_CIRCUIT_PATH: &str = "assets/electronic-circuit.json";
+const METAL_PATH: &str = "assets/metal.json";
+const ICE_PATH: &str = "assets/ice.json";
 
 // Closest a new cargo module is placed to the edge of deep space, in meters
 const SPAWN_MARGIN: f32 = 1.;
@@ -26,14 +31,47 @@ const SPAWN_MARGIN: f32 = 1.;
 const PLAYER_SPACING: f32 = 0.5;
 // Where the asteroid-a are at the start, from the player spawn point, in meters. Below where the players spawn.
 const START_ASTEROID_A_OFFSETS: [Vec2; 2] = [Vec2::new(0.25, -1.3), Vec2::new(1.25, -1.3)];
+// Where one of each raw material is at the start, from the player spawn point, in meters. Above where the players spawn.
+const START_RAW_MATERIAL_OFFSETS: [(RawMaterial, Vec2); 3] = [
+    (RawMaterial::ElectronicCircuit, Vec2::new(-0.25, 1.)),
+    (RawMaterial::Metal, Vec2::new(0.5, 1.)),
+    (RawMaterial::Ice, Vec2::new(1.1, 1.)),
+];
 
 /// The big asteroid, which the drill breaks asteroid-a off of
 #[derive(Component)]
 pub(crate) struct Asteroid;
 
-/// A small chunk of asteroid, which is what constructions are built from
+/// A small chunk of asteroid, which is what constructions are built from. The drill breaks it up, see tools.rs.
 #[derive(Component)]
+#[require(DrillHits)]
 pub(crate) struct AsteroidA;
+
+/// A ship module that stores raw materials
+#[derive(Component)]
+#[require(RawStorage = RawStorage::new(CARGO_MODULE_CAPACITY))]
+pub(crate) struct CargoModule;
+
+/// The smallest unit things are made of, floating about as a body of its own
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+pub(crate) enum RawMaterial {
+    ElectronicCircuit,
+    Metal,
+    Ice,
+}
+
+impl RawMaterial {
+    pub(crate) const ALL: [RawMaterial; 3] = [RawMaterial::ElectronicCircuit, RawMaterial::Metal, RawMaterial::Ice];
+
+    /// The RUBE file with its body and image
+    pub(crate) fn path(self) -> &'static str {
+        match self {
+            RawMaterial::ElectronicCircuit => ELECTRONIC_CIRCUIT_PATH,
+            RawMaterial::Metal => METAL_PATH,
+            RawMaterial::Ice => ICE_PATH,
+        }
+    }
+}
 
 /// Sized from the RUBE image so the art always lines up with its fixtures
 fn image_sprite(asset_server: &AssetServer, image: &RubeImage) -> Sprite {
@@ -57,6 +95,10 @@ fn spawn_deep_space(mut commands: Commands, asset_server: Res<AssetServer>, mut 
         for offset in START_ASTEROID_A_OFFSETS {
             let at = position + to_b2(offset);
             spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, ASTEROID_A_PATH, at, 0., AsteroidA);
+        }
+        for (material, offset) in START_RAW_MATERIAL_OFFSETS {
+            let at = position + to_b2(offset);
+            spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, material.path(), at, 0., material);
         }
     }
 }
@@ -90,7 +132,7 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
                 spawn_prefab(commands, asset_server, worlds, id, SHIP_ALPHA_PATH, position, angle, ());
             }
             "spawn_cargo_module" => {
-                spawn_prefab(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, ());
+                spawn_prefab(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, CargoModule);
             }
             name => warn!("Nothing to spawn for {name}"),
         }
@@ -167,7 +209,7 @@ fn spawn_cargo_module(
 
     let area = worlds.get(WorldId::DEEP_SPACE).area.inflate(-SPAWN_MARGIN);
     let position = area.min + area.size() * Vec2::new(fastrand::f32(), fastrand::f32());
-    spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CARGO_MODULE_PATH, to_b2(position), 0., ());
+    spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CARGO_MODULE_PATH, to_b2(position), 0., CargoModule);
 }
 
 pub(crate) struct SpawnPlugin;

@@ -6,7 +6,7 @@ use box2d_rs::b2_math::B2vec2;
 use crate::{
     ControllerInput,
     physics::{
-        self, AsteroidA, CARGO_MODULE_PATH, InWorld, PhysicsWorlds, WorldId, meters_to_world, prefab_sprite, spawn_prefab,
+        self, AsteroidA, CARGO_MODULE_PATH, CargoModule, InWorld, PhysicsWorlds, WorldId, meters_to_world, prefab_sprite, spawn_prefab,
         to_vec2,
     },
     player::{Equipment, Player},
@@ -156,7 +156,7 @@ fn build_constructions(
             };
             world.remove(site);
             commands.entity(site).despawn();
-            spawn_prefab(&mut commands, &asset_server, &mut worlds, in_world.0, CARGO_MODULE_PATH, position, angle, ());
+            spawn_prefab(&mut commands, &asset_server, &mut worlds, in_world.0, CARGO_MODULE_PATH, position, angle, CargoModule);
         }
     }
 }

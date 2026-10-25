@@ -95,7 +95,7 @@ impl ItemSprites {
             Item::Equipment(Equipment::Schematic) => Some(&self.schematic),
             Item::Equipment(Equipment::Welder) => Some(&self.welder),
             Item::Equipment(Equipment::Tether) => Some(&self.tether),
-            Item::Equipment(Equipment::Emp | Equipment::Battery) => None,
+            Item::Equipment(Equipment::Emp | Equipment::Battery | Equipment::Box) => None,
             Item::ElectronicCircuit => Some(&self.electronic_circuit),
             Item::AsteroidChunk => Some(&self.asteroid_chunk),
         }
@@ -119,6 +119,7 @@ fn equipment_name(equipment: Equipment) -> &'static str {
         Equipment::Battery => "Battery",
         Equipment::Welder => "Welder",
         Equipment::Tether => "Tether",
+        Equipment::Box => "Box",
     }
 }
 
@@ -263,6 +264,10 @@ fn use_inventories(
             *slot = player.in_hands.map(Item::Equipment);
             player.in_hands = taken;
             player.active = false;
+            // Picking something up is what the player came for, so the panel closes. Only putting down keeps it open.
+            if taken.is_some() {
+                screen.cargo = None;
+            }
         } else if controller_input.menu_back {
             screen.cargo = None;
         }

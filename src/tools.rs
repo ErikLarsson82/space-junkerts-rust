@@ -9,9 +9,10 @@ use crate::{
     ControllerInput,
     physics::{
         self, ASTEROID_A_PATH, Asteroid, AsteroidA, InWorld, LinkKind, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds,
-        UserData, WorldId, meters_to_world, spawn_prefab, to_b2, to_vec2,
+        RawMaterial, UserData, WorldId, meters_to_world, spawn_prefab, to_b2, to_vec2,
     },
     player::{Equipment, Player},
+    storage::RawStorage,
 };
 
 // The points below are relative to the player's body, which faces right, in meters
@@ -28,6 +29,11 @@ const DRILL_SECONDS_PER_CHUNK: f32 = 1.5;
 // To the side so it doesn't land on the astronaut, which is right behind the drill.
 const CHUNK_BACK: f32 = 0.2;
 const CHUNK_SIDE: f32 = 0.25;
+// After one hit of the drill a cooldown is required to be enabled again
+const DRILL_SECOND_COOLDOWN: f32 = 0.5;
+const HITS_TO_BREAK_CHUNK: u8 = 3;
+// What a broken asteroid-a leaves behind, with the chance of each. Whatever is left over leaves nothing.
+const CHUNK_YIELD: [(RawMaterial, f32); 2] = [(RawMaterial::Metal, 0.2), (RawMaterial::Ice, 0.2)];
 // Speed a chunk drifts off with, back and to the side, in m/s. On top of the speed of the asteroid where it broke off.
 const CHUNK_BACK_SPEED: f32 = 0.3;
 const CHUNK_SIDE_SPEED: f32 = 0.5;
@@ -58,6 +64,13 @@ const EMP_SPEED: f32 = 3.;
 // How long the ring of the EMP takes to reach its radius
 const EMP_RING_SECONDS: f32 = 0.3;
 
+// The box pulls every raw material this close towards the astronaut, in meters
+const BOX_FIELD_RADIUS: f32 = 3.;
+// How fast it speeds them up, in m/s^2. The space drag keeps them from going much faster than this / SPACE_DRAG.
+const BOX_PULL_ACCELERATION: f32 = 4.;
+// How long each ring of the field takes to close in on the astronaut
+const BOX_FIELD_PULSE_SECONDS: f32 = 0.6;
+
 const EFFECT_COLOR: Color = Color::srgb(0.4, 0.9, 1.);
 const WELD_COLOR: Color = Color::srgb(1., 0.6, 0.2);
 const TETHER_COLOR: Color = Color::srgb(0.9, 0.9, 0.7);
@@ -75,13 +88,21 @@ pub(crate) struct ToolEffects {
     weld_hit: Option<Vec2>,
     /// Where the EMP went off, and how many seconds ago
     blast: Option<(Vec2, f32)>,
+    /// Where the field of the box is pulling raw materials in to
+    field: Option<Vec2>,
 }
+
+/// How many times the drill has hit an asteroid-a, see drill
+#[derive(Component, Default)]
+pub(crate) struct DrillHits(u8);
 
 /// How long a player's drill has been working on the big asteroid it is on, see drill
 #[derive(Component, Default)]
 pub(crate) struct DrillProgress {
     target: Option<Entity>,
     seconds: f32,
+    /// Seconds left before the drill can hit an asteroid-a again
+    cooldown: f32,
 }
 
 /// The ends of the tethers that snapped lately, in bevy world units, with how many seconds ago
@@ -163,9 +184,10 @@ fn use_tool(
     }
 
     let active = match player.in_hands {
-        None => false,
+        // Grabbing, see grab above
+        None => controller_input.use_held,
         Some(Equipment::Battery | Equipment::Schematic | Equipment::Tether) => false,
-        Some(Equipment::Drill | Equipment::Welder) => controller_input.use_held,
+        Some(Equipment::Drill | Equipment::Welder | Equipment::Box) => controller_input.use_held,
         // Stays active until its animation has played, see animate_player
         Some(Equipment::Emp) => {
             if controller_input.use_pressed && !player.active {
@@ -289,8 +311,80 @@ fn emp_blast(world: &PhysicsWorld, own: &BodyPtr<UserData>) {
     }
 }
 
+/// Runs before each step, so the pull is applied once per step.
+/// While the box is in use it stores every raw material that touched the astronaut in the last step, and pulls the
+/// ones around her in. It stops once she is full.
+fn collect_raw_materials(
+    mut commands: Commands,
+    mut worlds: NonSendMut<PhysicsWorlds>,
+    mut players: Query<(Entity, &Player, &InWorld, &mut RawStorage, &mut ToolEffects)>,
+    materials: Query<&RawMaterial>,
+) {
+    for (entity, player, in_world, mut storage, mut effects) in &mut players {
+        effects.field = None;
+        if player.in_hands != Some(Equipment::Box) || !player.active {
+            continue;
+        }
+        let world = worlds.get_mut(in_world.0);
+        let Some(body) = world.bodies.get(&entity).cloned() else {
+            continue;
+        };
+
+        for touched in touching(&body) {
+            // Another player may have stored it already in this step
+            let Ok(&material) = materials.get(touched) else { continue };
+            if !world.bodies.contains_key(&touched) || !storage.add(material) {
+                continue;
+            }
+            world.remove(touched);
+            commands.entity(touched).despawn();
+            info!("Player {} stored {material:?}, {}/{} full", player.number + 1, storage.total(), storage.capacity());
+        }
+        if storage.is_full() {
+            continue;
+        }
+
+        let center = to_vec2(body.borrow().get_world_center());
+        effects.field = Some(meters_to_world(in_world.0, center));
+        for (other, other_body) in &world.bodies {
+            if !materials.contains(*other) {
+                continue;
+            }
+            let mut other_body = other_body.borrow_mut();
+            let offset = center - to_vec2(other_body.get_world_center());
+            let distance = offset.length();
+            if distance == 0. || distance >= BOX_FIELD_RADIUS {
+                continue;
+            }
+            // Scaled by mass so light and heavy materials come in as fast
+            let force = offset / distance * other_body.get_mass() * BOX_PULL_ACCELERATION;
+            other_body.apply_force_to_center(to_b2(force), true);
+        }
+    }
+}
+
+/// The entities whose bodies are touching `body`, solid fixture to solid fixture
+fn touching(body: &BodyPtr<UserData>) -> Vec<Entity> {
+    let mut entities = Vec::new();
+    for edge in body.borrow().get_contact_list().iter() {
+        let edge = edge.borrow();
+        let Some(contact) = edge.contact.upgrade() else { continue };
+        let contact = contact.borrow();
+        let contact = contact.get_base();
+        let sensor = contact.get_fixture_a().borrow().is_sensor() || contact.get_fixture_b().borrow().is_sensor();
+        if !contact.is_touching() || sensor {
+            continue;
+        }
+        if let Some(entity) = edge.other.upgrade().and_then(|other| other.borrow().get_user_data()?.entity) {
+            entities.push(entity);
+        }
+    }
+    entities
+}
+
 /// Runs before each step, so the push of the drill is applied once per step.
-/// Drilling the big asteroid breaks off an asteroid-a every now and then.
+/// Drilling the big asteroid breaks off an asteroid-a every now and then, and drilling an asteroid-a breaks it up.
+#[allow(clippy::too_many_arguments)]
 fn drill(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -298,23 +392,41 @@ fn drill(
     time: Res<Time>,
     mut players: Query<(Entity, &Player, &InWorld, &mut ToolEffects, &mut DrillProgress)>,
     asteroids: Query<(), With<Asteroid>>,
+    mut asteroid_as: Query<&mut DrillHits, With<AsteroidA>>,
 ) {
     // The world, position and velocity of each chunk to break off, spawned once the worlds are no longer borrowed
     let mut chunks: Vec<(WorldId, Vec2, Vec2)> = Vec::new();
+    // The world and entity of each asteroid-a that was hit enough to break up
+    let mut broken: Vec<(WorldId, Entity)> = Vec::new();
 
     for (entity, player, in_world, mut effects, mut progress) in &mut players {
         effects.drill_hit = None;
         let drilled = drill_once(&worlds, entity, player, in_world.0, &mut effects);
-        let asteroid = drilled.as_ref().and_then(|(target, ..)| {
+        let target_entity = drilled.as_ref().and_then(|(target, ..)| {
             let entity = target.borrow().get_user_data()?.entity?;
-            asteroids.contains(entity).then_some(entity)
+            (asteroids.contains(entity) || asteroid_as.contains(entity)).then_some(entity)
         });
-        if asteroid.is_none() || progress.target != asteroid {
-            *progress = DrillProgress { target: asteroid, seconds: 0. };
+        // Counts down whatever the drill is on, so letting go of the trigger doesn't skip it
+        progress.cooldown = (progress.cooldown - time.delta_secs()).max(0.);
+        if target_entity.is_none() || progress.target != target_entity {
+            progress.target = target_entity;
+            progress.seconds = 0.;
         }
-        let Some((target, point, direction)) = drilled.filter(|_| asteroid.is_some()) else {
+        let (Some((target, point, direction)), Some(target_entity)) = (drilled, target_entity) else {
             continue;
         };
+
+        if let Ok(mut hits) = asteroid_as.get_mut(target_entity) {
+            // A hit lands as soon as the drill is on it, and the next one once the cooldown is over
+            if progress.cooldown == 0. {
+                progress.cooldown = DRILL_SECOND_COOLDOWN;
+                hits.0 += 1;
+                if hits.0 >= HITS_TO_BREAK_CHUNK {
+                    broken.push((in_world.0, target_entity));
+                }
+            }
+            continue;
+        }
 
         progress.seconds += time.delta_secs();
         if progress.seconds >= DRILL_SECONDS_PER_CHUNK {
@@ -334,6 +446,39 @@ fn drill(
             worlds.get(id).bodies[&chunk].borrow_mut().set_linear_velocity(to_b2(velocity));
         }
     }
+
+    for (id, chunk) in broken {
+        // Two drills can break the same one in the same step
+        let Some(body) = worlds.get(id).bodies.get(&chunk) else {
+            continue;
+        };
+        let (position, angle, velocity) = {
+            let body = body.borrow();
+            (body.get_position(), body.get_angle(), body.get_linear_velocity())
+        };
+        worlds.get_mut(id).remove(chunk);
+        commands.entity(chunk).despawn();
+
+        let Some(material) = chunk_yield() else {
+            continue;
+        };
+        let spawned = spawn_prefab(&mut commands, &asset_server, &mut worlds, id, material.path(), position, angle, material);
+        if let Some(spawned) = spawned {
+            worlds.get(id).bodies[&spawned].borrow_mut().set_linear_velocity(velocity);
+        }
+    }
+}
+
+/// What a broken asteroid-a leaves behind, picked by the chances in CHUNK_YIELD
+fn chunk_yield() -> Option<RawMaterial> {
+    let mut roll = fastrand::f32();
+    for (material, chance) in CHUNK_YIELD {
+        if roll < chance {
+            return Some(material);
+        }
+        roll -= chance;
+    }
+    None
 }
 
 /// Pushes on what the player's drill is on, if it is running. Gives what it hit, where, and the direction it drills in.
@@ -402,6 +547,13 @@ fn draw_tool_effects(
             gizmos.circle_2d(position, 2. + fastrand::f32() * 6., WELD_COLOR);
         }
 
+        if let Some(position) = effects.field {
+            // Rings that close in on the astronaut, fading in as they get there
+            let progress = (time.elapsed_secs() / BOX_FIELD_PULSE_SECONDS).fract();
+            let radius = BOX_FIELD_RADIUS * PIXELS_PER_METER * (1. - progress);
+            gizmos.circle_2d(position, radius, EFFECT_COLOR.with_alpha(progress * 0.5));
+        }
+
         if let Some((position, seconds)) = &mut effects.blast {
             *seconds += time.delta_secs();
             let progress = *seconds / EMP_RING_SECONDS;
@@ -419,7 +571,11 @@ pub struct ToolsPlugin;
 impl Plugin for ToolsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TetherSnaps>()
-            .add_systems(FixedUpdate, (drill.before(physics::step_physics), strain_tethers.after(physics::step_physics)))
+            .add_systems(FixedUpdate, (
+                drill.before(physics::step_physics),
+                collect_raw_materials.before(physics::step_physics),
+                strain_tethers.after(physics::step_physics),
+            ))
             .add_systems(Update, (use_tools, draw_tool_effects));
     }
 }
