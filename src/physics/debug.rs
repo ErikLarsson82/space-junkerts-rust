@@ -10,7 +10,7 @@ use box2d_rs::{
     b2_world::B2worldPtr,
 };
 
-use crate::ControllerInput;
+use crate::{ControllerInput, Sandbox};
 
 use super::{
     PIXELS_PER_METER, meters_to_world, to_b2, to_vec2,
@@ -121,7 +121,7 @@ fn draw_debug(worlds: NonSend<PhysicsWorlds>, mut gizmos: Gizmos) {
     }
 }
 
-/// South button (A / cross) kicks a random dynamic body in the player's world in a random direction
+/// In sandbox mode, South button (A / cross) kicks a random dynamic body in the player's world in a random direction
 fn impulse_random_body(worlds: NonSend<PhysicsWorlds>, players: Query<(&ControllerInput, &InWorld)>) {
     for (controller_input, in_world) in &players {
         if !controller_input.kick {
@@ -149,7 +149,7 @@ impl Plugin for DebugPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PhysicsDebug>()
             .add_systems(Update, (
-                impulse_random_body,
+                impulse_random_body.run_if(resource_equals(Sandbox(true))),
                 toggle_physics_debug,
                 draw_debug.run_if(resource_equals(PhysicsDebug(true))),
             ));

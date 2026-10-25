@@ -16,18 +16,18 @@ use ratatui::{
 };
 
 use crate::{
-    ControllerInput,
+    ControllerInput, Sandbox,
+    crafting::Recipe,
     interact::{BatteryCharge, ON_BOARD_CAPACITY},
-    physics::RawMaterial,
-    player::{Player, PlayerParts},
+    inventory::{CargoInventory, equipment_name},
+    physics::{InWorld, RawMaterial},
+    player::{PERSONAL_CAPACITY, Player, PlayerParts},
     storage::RawStorage,
 };
 
 // Height of a character on the screen, in pixels
 const FONT_PX: u32 = 24;
 
-// The battery an astronaut carries is full at this charge
-const PERSONAL_CAPACITY: u8 = 100;
 // How fast charge moves from one battery to the other, in charge per second
 const CHARGE_RATE: f32 = 10.;
 
@@ -42,6 +42,8 @@ enum Menu {
     AstronautInventory,
     /// What the ship module the terminal is in stores, see TerminalScreen::module
     ModuleInventory,
+    /// The recipes, made from what the ship module stores
+    Craft,
 }
 
 /// Which battery is being charged, from the other one
@@ -62,17 +64,45 @@ enum Command {
     Log,
     /// Starts charging a battery, or stops if it is already charging
     Charge(Charge),
+    /// Something done to the ship module the terminal is in, see choose_in_terminals
+    Do(Task),
+}
+
+/// What a terminal does to its ship module
+#[derive(Clone, Copy)]
+enum Task {
+    /// Makes equipment from what the module stores, and puts it in the cargo hold
+    Craft(Recipe),
+    /// Moves the raw materials the player carries into the module's storage, as much as there is room for
+    MoveToModule,
 }
 
 impl Menu {
-    /// The entries from the top, with what each one does
-    fn entries(self) -> &'static [(&'static str, Command)] {
+    /// The entries from the top, with what each one does. The example entries are only there in sandbox mode.
+    fn entries(self, sandbox: bool) -> &'static [(&'static str, Command)] {
         match self {
-            Menu::Root => &[
+            Menu::Root if sandbox => &[
                 ("Open folder", Command::Open(Menu::Folder)),
                 ("Log 4", Command::Log),
+                ("Craft", Command::Open(Menu::Craft)),
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
                 ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
+                ("Move materials to ship module", Command::Do(Task::MoveToModule)),
+            ],
+            Menu::Root => &[
+                ("Craft", Command::Open(Menu::Craft)),
+                ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
+                ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
+                ("Move materials to ship module", Command::Do(Task::MoveToModule)),
+            ],
+            Menu::Craft => &[
+                ("Tether", Command::Do(Task::Craft(Recipe::Tether))),
+                ("Welder", Command::Do(Task::Craft(Recipe::Welder))),
+                ("Handheld drill", Command::Do(Task::Craft(Recipe::Drill))),
+                ("EMP", Command::Do(Task::Craft(Recipe::Emp))),
+                ("Battery", Command::Do(Task::Craft(Recipe::Battery))),
+                ("Box", Command::Do(Task::Craft(Recipe::Box))),
+                ("Cargo module schematic", Command::Do(Task::Craft(Recipe::CargoModuleSchematic))),
             ],
             Menu::Folder => &[
                 ("Log 1", Command::Log),
@@ -104,11 +134,23 @@ pub(crate) struct TerminalScreen {
     charging: Option<Charge>,
     /// Charge that is due to move but is less than a whole unit yet
     charge_due: f32,
+    /// How the last task went, shown under the menu until the player does something else
+    message: Option<String>,
 }
 
 impl Default for TerminalScreen {
     fn default() -> Self {
-        Self { open: false, menu: Menu::Root, selected: 0, parents: Vec::new(), battery: None, module: None, charging: None, charge_due: 0. }
+        Self {
+            open: false,
+            menu: Menu::Root,
+            selected: 0,
+            parents: Vec::new(),
+            battery: None,
+            module: None,
+            charging: None,
+            charge_due: 0.,
+            message: None,
+        }
     }
 }
 
@@ -195,16 +237,57 @@ fn stretch_terminal(mut images: Query<&mut ImageNode, (With<TerminalUi>, Added<I
 
 /// D-pad up and down move through the menu, South (A / cross) chooses, and East (B / circle) goes back.
 /// Back from the root menu closes the terminal.
-fn choose_in_terminals(mut players: Query<(&ControllerInput, &mut TerminalScreen)>) {
-    for (controller_input, mut screen) in &mut players {
-        if screen.open {
-            choose_in_terminal(controller_input, &mut screen);
+fn choose_in_terminals(
+    mut players: Query<(&ControllerInput, &mut TerminalScreen, &InWorld, &mut RawStorage)>,
+    mut modules: Query<&mut RawStorage, Without<TerminalScreen>>,
+    mut cargo_holds: Query<(&InWorld, &mut CargoInventory)>,
+    sandbox: Res<Sandbox>,
+) {
+    for (controller_input, mut screen, in_world, mut carried) in &mut players {
+        if !screen.open {
+            continue;
         }
+        let Some(task) = choose_in_terminal(controller_input, &mut screen, sandbox.0) else {
+            continue;
+        };
+        let Some(mut stored) = screen.module.and_then(|module| modules.get_mut(module).ok()) else {
+            screen.message = Some("No ship module connected.".into());
+            continue;
+        };
+        screen.message = Some(match task {
+            Task::Craft(recipe) => {
+                // The cargo hold of the module, which the terminal is inside of along with the player
+                let holds = cargo_holds.iter_mut().filter(|(hold_world, _)| hold_world.0 == in_world.0);
+                craft(recipe, &mut stored, holds.map(|(_, hold)| hold))
+            }
+            Task::MoveToModule => match carried.move_into(&mut stored) {
+                0 if carried.total() == 0 => "You carry no raw materials.".into(),
+                0 => "The ship module's storage is full.".into(),
+                moved => format!("Moved {moved} to the ship module."),
+            },
+        });
     }
 }
 
-fn choose_in_terminal(controller_input: &ControllerInput, screen: &mut TerminalScreen) {
-    let entries = screen.menu.entries();
+/// Makes `recipe` from what `stored` has, and puts it in the first of `holds` with room for it. Gives how it went.
+fn craft<'a>(recipe: Recipe, stored: &mut RawStorage, mut holds: impl Iterator<Item = Mut<'a, CargoInventory>>) -> String {
+    let name = equipment_name(recipe.equipment());
+    if !recipe.can_afford(stored) {
+        return format!("Not enough materials for {name}.");
+    }
+    if !holds.any(|mut hold| hold.put(recipe.equipment())) {
+        return "The cargo hold is full.".into();
+    }
+    recipe.pay(stored);
+    format!("{name} is in the cargo hold.")
+}
+
+/// Works the menu, and gives the task the player chose, if any
+fn choose_in_terminal(controller_input: &ControllerInput, screen: &mut TerminalScreen, sandbox: bool) -> Option<Task> {
+    let entries = screen.menu.entries(sandbox);
+    if controller_input.menu_move != IVec2::ZERO || controller_input.menu_select || controller_input.menu_back {
+        screen.message = None;
+    }
 
     if controller_input.menu_move.y != 0 && !entries.is_empty() {
         let moved = screen.selected as i32 + controller_input.menu_move.y;
@@ -224,6 +307,7 @@ fn choose_in_terminal(controller_input: &ControllerInput, screen: &mut TerminalS
             Command::Charge(charge) => {
                 screen.charging = if screen.charging == Some(charge) { None } else { Some(charge) };
             }
+            Command::Do(task) => return Some(task),
         }
     } else if controller_input.menu_back {
         match screen.parents.pop() {
@@ -234,6 +318,7 @@ fn choose_in_terminal(controller_input: &ControllerInput, screen: &mut TerminalS
             None => screen.open = false,
         }
     }
+    None
 }
 
 /// Moves charge from one battery to the other while charging, and stops when there is nothing more to move
@@ -286,6 +371,7 @@ fn draw_terminals(
     mut terminals: Query<&mut Tui, With<TerminalUi>>,
     batteries: Query<&BatteryCharge>,
     storages: Query<&RawStorage>,
+    sandbox: Res<Sandbox>,
 ) {
     for (screen, player, carried, parts) in &players {
         let Some(tui) = parts.terminal.and_then(|terminal| terminals.get_mut(terminal).ok()) else {
@@ -300,7 +386,10 @@ fn draw_terminals(
                 let stored = screen.module.and_then(|module| storages.get(module).ok());
                 draw_inventory(tui, "Ship module inventory", stored);
             }
-            _ => draw_terminal(screen, tui, player, &batteries),
+            _ => {
+                let stored = screen.module.and_then(|module| storages.get(module).ok());
+                draw_terminal(screen, tui, player, &batteries, stored, sandbox.0);
+            }
         }
     }
 }
@@ -350,8 +439,15 @@ fn material_name(material: RawMaterial) -> &'static str {
     }
 }
 
-fn draw_terminal(screen: &TerminalScreen, mut tui: Mut<Tui>, player: &Player, batteries: &Query<&BatteryCharge>) {
-    let entries = screen.menu.entries();
+fn draw_terminal(
+    screen: &TerminalScreen,
+    mut tui: Mut<Tui>,
+    player: &Player,
+    batteries: &Query<&BatteryCharge>,
+    stored: Option<&RawStorage>,
+    sandbox: bool,
+) {
+    let entries = screen.menu.entries(sandbox);
     let lines: Vec<Line> = entries.iter().enumerate()
         .map(|(index, (name, command))| {
             let charging = matches!(command, Command::Charge(charge) if screen.charging == Some(*charge));
@@ -364,25 +460,51 @@ fn draw_terminal(screen: &TerminalScreen, mut tui: Mut<Tui>, player: &Player, ba
         })
         .collect();
     let on_board = screen.battery.and_then(|battery| batteries.get(battery).ok());
+    // What the selected recipe takes
+    let needs = match entries.get(screen.selected) {
+        Some((_, Command::Do(Task::Craft(recipe)))) => Some(recipe_needs(*recipe, stored)),
+        _ => None,
+    };
+    let message = screen.message.clone();
 
     tui.draw(|frame| {
-        let menu = Paragraph::new(lines).block(Block::bordered().title("Terminal"));
-        let Some(on_board) = on_board else {
-            frame.render_widget(menu, frame.area());
-            return;
-        };
-
-        // The menu, then a gauge for each battery under it
-        let [menu_area, personal_area, on_board_area] = Layout::vertical([
+        let title = if screen.menu == Menu::Craft { "Craft" } else { "Terminal" };
+        let menu = Paragraph::new(lines).block(Block::bordered().title(title));
+        // The menu, what goes with it under that, and how the last task went at the bottom
+        let [menu_area, details_area, message_area] = Layout::vertical([
             Constraint::Length(entries.len() as u16 + 2),
-            Constraint::Length(3),
-            Constraint::Length(3),
+            Constraint::Fill(1),
+            Constraint::Length(message.is_some() as u16),
         ])
         .areas(frame.area());
         frame.render_widget(menu, menu_area);
-        frame.render_widget(battery_gauge("Personal battery", player.power as u32, PERSONAL_CAPACITY as u32), personal_area);
-        frame.render_widget(battery_gauge("On-board battery", on_board.0, ON_BOARD_CAPACITY), on_board_area);
+
+        if let Some(on_board) = on_board {
+            // A gauge for each battery
+            let [personal_area, on_board_area] =
+                Layout::vertical([Constraint::Length(3), Constraint::Length(3)]).areas(details_area);
+            frame.render_widget(battery_gauge("Personal battery", player.power as u32, PERSONAL_CAPACITY as u32), personal_area);
+            frame.render_widget(battery_gauge("On-board battery", on_board.0, ON_BOARD_CAPACITY), on_board_area);
+        }
+        if let Some(needs) = needs {
+            frame.render_widget(needs, details_area);
+        }
+        if let Some(message) = message {
+            frame.render_widget(Paragraph::new(message), message_area);
+        }
     });
+}
+
+/// A line for each raw material a recipe takes, with how many the ship module has. Red where it has too few.
+fn recipe_needs(recipe: Recipe, stored: Option<&RawStorage>) -> Paragraph<'static> {
+    let lines: Vec<Line> = recipe.cost().iter()
+        .map(|&(material, amount)| {
+            let have = stored.map_or(0, |stored| stored.count(material));
+            let line = Line::from(format!("{:<20}{amount:>3}  (have {have})", material_name(material)));
+            if have >= amount { line } else { line.red() }
+        })
+        .collect();
+    Paragraph::new(lines).block(Block::bordered().title("Needs"))
 }
 
 fn battery_gauge(title: &str, charge: u32, capacity: u32) -> Gauge<'_> {

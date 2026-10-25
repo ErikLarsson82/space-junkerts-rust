@@ -4,11 +4,17 @@
 use bevy::prelude::*;
 
 use crate::{
-    ControllerInput,
+    ControllerInput, Sandbox,
     camera::MINIMAP_SIZE,
     interact,
+    physics::{InWorld, PhysicsWorlds, RawMaterial},
     player::{Equipment, Player, PlayerParts},
+    storage::RawStorage,
 };
+
+// The interiors whose cargo spots are stocked at the start, by the name of their RUBE file
+const STARTING_INTERIOR: &str = "cargo-module-layout";
+const DERELICT_INTERIOR: &str = "derelict-cargo-module-layout";
 
 const GRID_SPRITE: &str = "4x/inventory-ui.png";
 const SELECTED_SPRITE: &str = "4x/inventory-ui-selected.png";
@@ -43,6 +49,17 @@ enum Item {
 /// What a cargo spot holds, slot by slot from the top left, row by row
 #[derive(Component, Default)]
 pub(crate) struct CargoInventory([Option<Item>; SLOTS]);
+
+impl CargoInventory {
+    /// Puts equipment in the first free slot, if there is one
+    pub(crate) fn put(&mut self, equipment: Equipment) -> bool {
+        let Some(slot) = self.0.iter_mut().find(|slot| slot.is_none()) else {
+            return false;
+        };
+        *slot = Some(Item::Equipment(equipment));
+        true
+    }
+}
 
 /// A player's view of the inventory of a cargo spot, over its minimap.
 /// While it is open the controller works it instead of the player.
@@ -83,21 +100,26 @@ struct ItemSprites {
     schematic: Handle<Image>,
     welder: Handle<Image>,
     tether: Handle<Image>,
+    material_box: Handle<Image>,
+    emp: Handle<Image>,
+    battery: Handle<Image>,
     electronic_circuit: Handle<Image>,
     asteroid_chunk: Handle<Image>,
 }
 
 impl ItemSprites {
-    /// The art of an item in a slot, if it has some yet
-    fn of(&self, item: Item) -> Option<&Handle<Image>> {
+    /// The art of an item in a slot
+    fn of(&self, item: Item) -> &Handle<Image> {
         match item {
-            Item::Equipment(Equipment::Drill) => Some(&self.drill),
-            Item::Equipment(Equipment::Schematic) => Some(&self.schematic),
-            Item::Equipment(Equipment::Welder) => Some(&self.welder),
-            Item::Equipment(Equipment::Tether) => Some(&self.tether),
-            Item::Equipment(Equipment::Emp | Equipment::Battery | Equipment::Box) => None,
-            Item::ElectronicCircuit => Some(&self.electronic_circuit),
-            Item::AsteroidChunk => Some(&self.asteroid_chunk),
+            Item::Equipment(Equipment::Drill) => &self.drill,
+            Item::Equipment(Equipment::Schematic) => &self.schematic,
+            Item::Equipment(Equipment::Welder) => &self.welder,
+            Item::Equipment(Equipment::Tether) => &self.tether,
+            Item::Equipment(Equipment::Box) => &self.material_box,
+            Item::Equipment(Equipment::Emp) => &self.emp,
+            Item::Equipment(Equipment::Battery) => &self.battery,
+            Item::ElectronicCircuit => &self.electronic_circuit,
+            Item::AsteroidChunk => &self.asteroid_chunk,
         }
     }
 }
@@ -111,7 +133,7 @@ fn item_name(item: Item) -> &'static str {
     }
 }
 
-fn equipment_name(equipment: Equipment) -> &'static str {
+pub(crate) fn equipment_name(equipment: Equipment) -> &'static str {
     match equipment {
         Equipment::Drill => "Handheld drill",
         Equipment::Schematic => "Cargo module schematic",
@@ -129,28 +151,64 @@ fn load_item_sprites(mut commands: Commands, asset_server: Res<AssetServer>) {
         schematic: asset_server.load("4x/inventory/schematic-cargo-module.png"),
         welder: asset_server.load("4x/inventory/handheld-welder.png"),
         tether: asset_server.load("4x/inventory/handheld-tether.png"),
+        material_box: asset_server.load("4x/inventory/handheld-box.png"),
+        emp: asset_server.load("4x/inventory/handheld-emp.png"),
+        battery: asset_server.load("4x/inventory/handheld-battery.png"),
         electronic_circuit: asset_server.load("4x/inventory/electronic-circuit.png"),
         asteroid_chunk: asset_server.load("4x/inventory/asteroid-a.png"),
     });
 }
 
-/// The starting cargo module has the equipment in one of its cargo spots, and an electronic circuit and an
-/// asteroid chunk in the next.
+/// The starting cargo module has two drills and two boxes in one of its cargo spots, and the derelict cargo module
+/// has four electronic circuits.
+/// In sandbox mode the starting cargo module has the equipment in one, and an electronic circuit and an asteroid chunk
+/// in the next.
 /// Modules built later start out empty. After Startup, so the cargo spots of the modules spawned with deep space
 /// are there.
-fn stock_starting_cargo(mut cargos: Query<(Entity, &mut CargoInventory)>) {
+fn stock_starting_cargo(
+    sandbox: Res<Sandbox>,
+    worlds: NonSend<PhysicsWorlds>,
+    mut cargos: Query<(Entity, &InWorld, &mut CargoInventory)>,
+) {
     let mut cargos: Vec<_> = cargos.iter_mut().collect();
-    cargos.sort_by_key(|(entity, _)| *entity);
-    let mut cargos = cargos.into_iter().map(|(_, inventory)| inventory);
+    cargos.sort_by_key(|(entity, ..)| *entity);
+    // By the interior they are in
+    let (mut starting, mut derelict) = (Vec::new(), Vec::new());
+    for (_, in_world, inventory) in cargos {
+        match worlds.get(in_world.0).name.as_str() {
+            STARTING_INTERIOR => starting.push(inventory),
+            DERELICT_INTERIOR => derelict.push(inventory),
+            _ => {}
+        }
+    }
 
+    match derelict.first_mut() {
+        Some(hold) => {
+            for slot in hold.0.iter_mut().take(4) {
+                *slot = Some(Item::ElectronicCircuit);
+            }
+        }
+        None => warn!("There is no derelict cargo spot to put the electronic circuits in"),
+    }
+
+    let mut cargos = starting.into_iter();
     let Some(mut equipment) = cargos.next() else {
         warn!("There is no cargo spot to put the starting equipment in");
         return;
     };
+    if !sandbox.0 {
+        let (drill, cargo_box) = (Item::Equipment(Equipment::Drill), Item::Equipment(Equipment::Box));
+        for (slot, item) in equipment.0.iter_mut().zip([drill, drill, cargo_box, cargo_box]) {
+            *slot = Some(item);
+        }
+        return;
+    }
     equipment.0[0] = Some(Item::Equipment(Equipment::Drill));
     equipment.0[1] = Some(Item::Equipment(Equipment::Schematic));
     equipment.0[2] = Some(Item::Equipment(Equipment::Welder));
     equipment.0[3] = Some(Item::Equipment(Equipment::Tether));
+    equipment.0[4] = Some(Item::Equipment(Equipment::Box));
+    equipment.0[5] = Some(Item::Equipment(Equipment::Box));
 
     // In the same cargo spot if there is only one
     let mut materials = cargos.next().unwrap_or(equipment);
@@ -235,10 +293,10 @@ fn add_inventory_uis(
 /// The D-pad moves the selection, wrapping round at the edges of the grid. South (A / cross) swaps what is in
 /// the player's hands with what is in the selected slot, and East (B / circle) closes the inventory.
 fn use_inventories(
-    mut players: Query<(&ControllerInput, &mut InventoryScreen, &mut Player)>,
+    mut players: Query<(&ControllerInput, &mut InventoryScreen, &mut Player, &mut RawStorage)>,
     mut cargos: Query<&mut CargoInventory>,
 ) {
-    for (controller_input, mut screen, mut player) in &mut players {
+    for (controller_input, mut screen, mut player, mut carried) in &mut players {
         let Some(cargo) = screen.cargo else {
             continue;
         };
@@ -254,9 +312,16 @@ fn use_inventories(
         }
 
         let slot = &mut inventory.0[screen.selected];
+        // With the box in the hands, an electronic circuit goes into what the player carries, if there is room.
+        // The panel stays open, so the player can take the next one.
+        let boxable = *slot == Some(Item::ElectronicCircuit) && player.in_hands == Some(Equipment::Box);
         // Only equipment can be held, other items stay where they are
         let holdable = matches!(slot, None | Some(Item::Equipment(_)));
-        if controller_input.menu_select && holdable {
+        if controller_input.menu_select && boxable {
+            if carried.add(RawMaterial::ElectronicCircuit) {
+                *slot = None;
+            }
+        } else if controller_input.menu_select && holdable {
             let taken = slot.and_then(|item| match item {
                 Item::Equipment(equipment) => Some(equipment),
                 Item::ElectronicCircuit | Item::AsteroidChunk => None,
@@ -298,7 +363,7 @@ fn draw_inventories(
         };
 
         for (item, slot) in ui.items.iter().zip(inventory.0) {
-            let sprite = slot.and_then(|item| sprites.of(item));
+            let sprite = slot.map(|item| sprites.of(item));
             if let Ok(mut visibility) = visibilities.get_mut(*item) {
                 visibility.set_if_neq(shown(sprite.is_some()));
             }

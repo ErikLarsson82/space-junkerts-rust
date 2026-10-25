@@ -45,6 +45,18 @@ impl RawStorage {
         taken
     }
 
+    /// Moves as much as there is room for into `other`, and gives how many units it moved
+    pub(crate) fn move_into(&mut self, other: &mut RawStorage) -> u32 {
+        let mut moved = 0;
+        for material in RawMaterial::ALL {
+            while self.count(material) > 0 && other.add(material) {
+                self.counts[material as usize] -= 1;
+                moved += 1;
+            }
+        }
+        moved
+    }
+
     /// Stores one unit, if there is room for it
     pub(crate) fn add(&mut self, material: RawMaterial) -> bool {
         if self.is_full() {

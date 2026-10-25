@@ -10,6 +10,20 @@
 			"angularVelocity" : 0,
 			"awake" : true,
 			"linearVelocity" : 0,
+			"name" : "spawn_derelict_cargo_module",
+			"position" : 
+			{
+				"x" : 5.35165262222290,
+				"y" : -14.79003906250
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"linearVelocity" : 0,
 			"name" : "spawn_cargo_module",
 			"position" : 
 			{

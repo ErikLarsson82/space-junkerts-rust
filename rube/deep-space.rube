@@ -313,6 +313,21 @@
           "y" : -5.290236949920654
         },
         "type" : "static"
+      },
+      
+      {
+        "angle" : 0,
+        "angularVelocity" : 0,
+        "awake" : true,
+        "id" : 9,
+        "linearVelocity" : 0,
+        "name" : "spawn_derelict_cargo_module",
+        "position" : 
+        {
+          "x" : 5.35165262222290,
+          "y" : -14.79003906250
+        },
+        "type" : "static"
       }
     ],
     "metaimage" : 

@@ -15,10 +15,11 @@ const ZOOM_MAX: f32 = 8.;
 const DEEP_SPACE_SCALE: f32 = 1.;
 const INTERIOR_SCALE: f32 = 0.75;
 
-// The minimaps are stacked down the HUD, one slot per player, in physical pixels
+// The minimaps are stacked down the HUD, one slot per player, in physical pixels. The slots in the HUD art are
+// MINIMAP_STEP apart, with their insides 340 px tall, so each minimap leaves a 4 px margin inside its frame.
 const MINIMAP_POSITION: UVec2 = UVec2::new(1936, 16);
 pub(crate) const MINIMAP_SIZE: UVec2 = UVec2::new(608, 332);
-const MINIMAP_GAP: u32 = 16;
+const MINIMAP_STEP: u32 = 360;
 
 // Angle from "right" to the direction the astronaut faces in the sprite art (0 = drawn facing right)
 // const MINIMAP_FACING_OFFSET: f32 = 0.; // TODO: decide
@@ -92,7 +93,7 @@ pub(crate) fn spawn_minimap(commands: &mut Commands, number: usize) -> Entity {
 
 fn minimap_viewport(number: usize) -> Viewport {
     Viewport {
-        physical_position: MINIMAP_POSITION + UVec2::Y * (MINIMAP_SIZE.y + MINIMAP_GAP) * number as u32,
+        physical_position: MINIMAP_POSITION + UVec2::Y * MINIMAP_STEP * number as u32,
         physical_size: MINIMAP_SIZE,
         ..default()
     }

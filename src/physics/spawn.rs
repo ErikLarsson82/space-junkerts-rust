@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use box2d_rs::b2_math::B2vec2;
 
 use crate::{
+    Sandbox,
     power::{UsesPower, spawn_power_indicator},
     claw::{CLAW_MODULE_PATH, ClawModule},
     interact::{self, Action},
@@ -23,6 +24,8 @@ const ASTEROID_PATH: &str = "assets/asteroid.json";
 pub(crate) const ASTEROID_A_PATH: &str = "assets/asteroid-a.json";
 const SHIP_ALPHA_PATH: &str = "assets/ship-alpha.json";
 pub(crate) const CARGO_MODULE_PATH: &str = "assets/cargo-module.json";
+// A cargo module with nothing working inside, for the players to find
+const DERELICT_CARGO_MODULE_PATH: &str = "assets/derelict-cargo-module.json";
 const ELECTRONIC_CIRCUIT_PATH: &str = "assets/electronic-circuit.json";
 const METAL_PATH: &str = "assets/metal.json";
 const ICE_PATH: &str = "assets/ice.json";
@@ -41,6 +44,8 @@ const START_ASTEROID_A_OFFSETS: [Vec2; 5] = [
     Vec2::new(1.5, -2.3),
     Vec2::new(2.5, -2.3),
 ];
+// At most this many asteroid-a float about in all the worlds. A new one past this takes the place of a random old one.
+const MAX_ASTEROID_A: usize = 6;
 // Where the claw module is at the start, from the player spawn point, in meters. To the left of the players.
 const START_CLAW_MODULE_OFFSET: Vec2 = Vec2::new(-1.5, -0.3);
 // Where one of each raw material is at the start, from the player spawn point, in meters. Above where the players spawn.
@@ -108,11 +113,16 @@ pub(crate) fn prefab_sprite(asset_server: &AssetServer, path: &str) -> Option<Sp
     rube_image(&load_json(path)).map(|image| image_sprite(asset_server, &image))
 }
 
-fn spawn_deep_space(mut commands: Commands, asset_server: Res<AssetServer>, mut worlds: NonSendMut<PhysicsWorlds>) {
+fn spawn_deep_space(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut worlds: NonSendMut<PhysicsWorlds>,
+    sandbox: Res<Sandbox>,
+) {
     spawn_world(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE);
 
-    // Enough to build the schematic the players start with. Later the drill makes them.
-    if let Some((position, _)) = worlds.get(WorldId::DEEP_SPACE).player_spawn {
+    // In sandbox mode, one of everything to try out around the players
+    if sandbox.0 && let Some((position, _)) = worlds.get(WorldId::DEEP_SPACE).player_spawn {
         for offset in START_METALS_OFFSETS {
             let at = position + to_b2(offset);
             spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, METAL_PATH, at, 0., RawMaterial::Metal);
@@ -125,6 +135,11 @@ fn spawn_deep_space(mut commands: Commands, asset_server: Res<AssetServer>, mut 
             let at = position + to_b2(offset);
             spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, ASTEROID_A_PATH, at, 0., AsteroidA);
         }
+        let at = position + to_b2(START_CLAW_MODULE_OFFSET);
+        spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CLAW_MODULE_PATH, at, 0., ClawModule::default());
+    }
+    // Spawn even if not sandbox
+    if let Some((position, _)) = worlds.get(WorldId::DEEP_SPACE).player_spawn {
         let at = position + to_b2(START_CLAW_MODULE_OFFSET);
         spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CLAW_MODULE_PATH, at, 0., ClawModule::default());
     }
@@ -160,6 +175,9 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
             }
             "spawn_cargo_module" => {
                 spawn_prefab(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, CargoModule);
+            }
+            "spawn_derelict_cargo_module" => {
+                spawn_prefab(commands, asset_server, worlds, id, DERELICT_CARGO_MODULE_PATH, position, angle, CargoModule);
             }
             name => warn!("Nothing to spawn for {name}"),
         }
@@ -232,7 +250,7 @@ pub(crate) fn spawn_player(
     Some(player)
 }
 
-/// I drops a new cargo module, with an interior of its own, at a random place in deep space
+/// In sandbox mode, I drops a new cargo module, with an interior of its own, at a random place in deep space
 fn spawn_cargo_module(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -248,12 +266,39 @@ fn spawn_cargo_module(
     spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CARGO_MODULE_PATH, to_b2(position), 0., CargoModule);
 }
 
+/// Keeps the number of asteroid-a down to MAX_ASTEROID_A, so they don't clutter the world. Whenever new ones push
+/// it over, random old ones are destroyed.
+fn limit_asteroid_a(
+    mut commands: Commands,
+    mut worlds: NonSendMut<PhysicsWorlds>,
+    new: Query<(), Added<AsteroidA>>,
+    asteroid_as: Query<(Entity, &InWorld), With<AsteroidA>>,
+) {
+    if new.is_empty() {
+        return;
+    }
+    let mut old: Vec<(Entity, WorldId)> = asteroid_as.iter()
+        .filter(|(entity, _)| !new.contains(*entity))
+        .map(|(entity, in_world)| (entity, in_world.0))
+        .collect();
+    let mut count = asteroid_as.iter().count();
+    while count > MAX_ASTEROID_A && !old.is_empty() {
+        let (entity, id) = old.swap_remove(fastrand::usize(..old.len()));
+        worlds.get_mut(id).remove(entity);
+        commands.entity(entity).despawn();
+        count -= 1;
+    }
+}
+
 pub(crate) struct SpawnPlugin;
 
 impl Plugin for SpawnPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn_deep_space)
             // Before the sync, so a new module is drawn where its body is from its first frame
-            .add_systems(Update, spawn_cargo_module.before(sync_bodies));
+            .add_systems(Update, (
+                spawn_cargo_module.before(sync_bodies).run_if(resource_equals(Sandbox(true))),
+                limit_asteroid_a,
+            ));
     }
 }

@@ -3,7 +3,7 @@ use std::f32::consts::{PI, TAU};
 use bevy::prelude::*;
 
 use crate::{
-    Controller, ControllerInput, camera,
+    Controller, ControllerInput, Sandbox, camera,
     interact::{self, Focus},
     physics::{self, InWorld, PhysicsWorlds, to_b2},
     terminal::TerminalScreen,
@@ -16,6 +16,9 @@ pub(crate) const ASTRONAUT_PATH: &str = "assets/astronaut.json";
 
 /// One per controller, and one minimap slot each in the HUD
 pub(crate) const MAX_PLAYERS: usize = 4;
+
+/// The battery an astronaut carries is full at this charge
+pub(crate) const PERSONAL_CAPACITY: u8 = 100;
 
 // Acceleration at full stick while floating, in m/s^2
 const PLAYER_THRUST: f32 = 5.;
@@ -137,6 +140,7 @@ fn join_players(
     mut worlds: NonSendMut<PhysicsWorlds>,
     gamepads: Query<(Entity, &Gamepad)>,
     players: Query<(&Player, &Controller)>,
+    sandbox: Res<Sandbox>,
 ) {
     // Also counts the players spawned in this frame, which the query doesn't see yet
     let mut numbers: Vec<usize> = players.iter().map(|(player, _)| player.number).collect();
@@ -151,7 +155,11 @@ fn join_players(
             continue;
         };
 
-        let bundle = (Player::new(number), Controller(gamepad_entity));
+        let mut new_player = Player::new(number);
+        if sandbox.0 {
+            new_player.power = PERSONAL_CAPACITY;
+        }
+        let bundle = (new_player, Controller(gamepad_entity));
         let Some(player) = physics::spawn_player(&mut commands, &asset_server, &mut worlds, number, bundle) else {
             continue;
         };
@@ -194,7 +202,7 @@ fn drive_players(
     }
 }
 
-/// North (Y / triangle) switches to the next thing to have in the hands. A debug tool, equipment is meant to be
+/// In sandbox mode, North (Y / triangle) switches to the next thing to have in the hands. Otherwise equipment is
 /// picked up from the cargo spots.
 fn switch_equipment(mut players: Query<(&mut Player, &ControllerInput)>) {
     for (mut player, controller_input) in &mut players {
@@ -271,7 +279,7 @@ impl Plugin for PlayerPlugin {
             .add_systems(Update, (
                 // Before the sync, so a new player is drawn where its body is from its first frame
                 join_players.before(physics::sync_bodies),
-                switch_equipment,
+                switch_equipment.run_if(resource_equals(Sandbox(true))),
                 animate_players.after(switch_equipment),
             ));
     }

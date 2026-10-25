@@ -3,6 +3,7 @@ use bevy::{camera::visibility::RenderLayers, input::InputSystems, prelude::*, sp
 mod camera;
 mod claw;
 mod construction;
+mod crafting;
 mod interact;
 mod inventory;
 mod physics;
@@ -44,6 +45,13 @@ struct ControllerInput {
 #[derive(Component)]
 struct Controller(Entity);
 
+/// Sandbox mode, for trying things out. Everything is spawned around the players at the start, they can switch to any
+/// equipment with North and start with a full battery, and the debug buttons work.
+/// Without it the players start with nothing but what is in the cargo hold.
+/// Turned on with `cargo run -- --sandbox`.
+#[derive(Resource, PartialEq)]
+struct Sandbox(bool);
+
 const STICK_DEADZONE: f32 = 0.2;
 
 const NATIVE: Vec2 = Vec2::new(2560., 1440.);
@@ -51,7 +59,10 @@ const NATIVE: Vec2 = Vec2::new(2560., 1440.);
 const HUD_WIDTH: f32 = 640.;
 
 fn main() {
+    let sandbox = std::env::args().any(|arg| arg == "--sandbox");
     App::new()
+        // Before the plugins, so their Startup systems can tell
+        .insert_resource(Sandbox(sandbox))
         .add_plugins(DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
