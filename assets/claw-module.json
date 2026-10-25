@@ -1,0 +1,229 @@
+
+{
+	"allowSleep" : true,
+	"autoClearForces" : true,
+	"body" : 
+	[
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"fixture" : 
+			[
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : -0.2450014948844910,
+							"y" : -0.2360106110572815
+						},
+						"radius" : 0.02261042408645153
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"bool" : true,
+							"name" : "power_indicator"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "power_symbol",
+					"sensor" : true
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : 0,
+							"y" : -0.1348631978034973
+						},
+						"radius" : 0.2343928515911102
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"bool" : true,
+							"name" : "chomp_area"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "chomp_sensor",
+					"sensor" : true
+				},
+				
+				{
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "claw_scissor_fixture",
+					"polygon" : 
+					{
+						"vertices" : 
+						{
+							"x" : 
+							[
+								0.2975518703460693,
+								0.2975081801414490,
+								0.1545079946517944,
+								-0.1545089930295944,
+								-0.2975074350833893,
+								-0.2975518703460693
+							],
+							"y" : 
+							[
+								-0.4013532400131226,
+								-0.2938919961452484,
+								-0.2797059416770935,
+								-0.2797059416770935,
+								-0.2938930094242096,
+								-0.4013532400131226
+							]
+						}
+					}
+				},
+				
+				{
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "claw_scissor_fixture",
+					"polygon" : 
+					{
+						"vertices" : 
+						{
+							"x" : 
+							[
+								-0.1545089930295944,
+								-0.4045090079307556,
+								-0.4003915488719940,
+								-0.2975074350833893
+							],
+							"y" : 
+							[
+								-0.2797059416770935,
+								0.1275617182254791,
+								-0.2000471204519272,
+								-0.2938930094242096
+							]
+						}
+					}
+				},
+				
+				{
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "claw_scissor_fixture",
+					"polygon" : 
+					{
+						"vertices" : 
+						{
+							"x" : 
+							[
+								0.4045090079307556,
+								0.1545079946517944,
+								0.2975081801414490,
+								0.4003915488719940
+							],
+							"y" : 
+							[
+								0.1275617182254791,
+								-0.2797059416770935,
+								-0.2938919961452484,
+								-0.2000470757484436
+							]
+						}
+					}
+				}
+			],
+			"linearVelocity" : 0,
+			"massData-I" : 0.03083563596010208,
+			"massData-center" : 
+			{
+				"x" : -0.001158301485702395,
+				"y" : -0.1795417517423630
+			},
+			"massData-mass" : 0.3396681845188141,
+			"name" : "claw_body",
+			"position" : 0,
+			"type" : 2
+		}
+	],
+	"collisionbitplanes" : 
+	{
+		"names" : 
+		[
+			"bitplane1",
+			"bitplane2",
+			"bitplane3",
+			"bitplane4",
+			"bitplane5",
+			"bitplane6",
+			"bitplane7",
+			"bitplane8",
+			"bitplane9",
+			"bitplane10",
+			"bitplane11",
+			"bitplane12",
+			"bitplane13",
+			"bitplane14",
+			"bitplane15",
+			"bitplane16",
+			"bitplane17",
+			"bitplane18",
+			"bitplane19",
+			"bitplane20",
+			"bitplane21",
+			"bitplane22",
+			"bitplane23",
+			"bitplane24",
+			"bitplane25",
+			"bitplane26",
+			"bitplane27",
+			"bitplane28",
+			"bitplane29",
+			"bitplane30",
+			"bitplane31",
+			"bitplane32"
+		]
+	},
+	"continuousPhysics" : true,
+	"gravity" : 
+	{
+		"x" : 0,
+		"y" : -10
+	},
+	"image" : 
+	[
+		
+		{
+			"aspectScale" : 1,
+			"body" : -1,
+			"center" : 0,
+			"corners" : 
+			{
+				"x" : [ -0.4, 0.4, 0.4, -0.4 ],
+				"y" : [ -0.4, -0.4, 0.4, 0.4 ]
+			},
+			"file" : "1x/claw-module.png",
+			"filter" : 0,
+			"glDrawElements" : [ 0, 1, 2, 2, 3, 0 ],
+			"glTexCoordPointer" : [ 0.0, 0.0, 1, 0.0, 1, 1, 0.0, 1 ],
+			"glVertexPointer" : [ -0.4, -0.4, 0.4, -0.4, 0.4, 0.4, -0.4, 0.4 ],
+			"name" : "image0",
+			"opacity" : 0.5,
+			"scale" : 0.8
+		}
+	],
+	"positionIterations" : 3,
+	"stepsPerSecond" : 60.0,
+	"subStepping" : false,
+	"velocityIterations" : 8,
+	"warmStarting" : true
+}

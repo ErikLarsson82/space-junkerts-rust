@@ -17,7 +17,7 @@ use ratatui::{
 
 use crate::{
     ControllerInput,
-    interact::BatteryCharge,
+    interact::{BatteryCharge, ON_BOARD_CAPACITY},
     physics::RawMaterial,
     player::{Player, PlayerParts},
     storage::RawStorage,
@@ -26,8 +26,8 @@ use crate::{
 // Height of a character on the screen, in pixels
 const FONT_PX: u32 = 24;
 
-// A battery is full at this charge
-const BATTERY_CAPACITY: u8 = 100;
+// The battery an astronaut carries is full at this charge
+const PERSONAL_CAPACITY: u8 = 100;
 // How fast charge moves from one battery to the other, in charge per second
 const CHARGE_RATE: f32 = 10.;
 
@@ -254,25 +254,27 @@ fn charge_batteries(
         let Some(mut on_board) = screen.battery.and_then(|battery| batteries.get_mut(battery).ok()) else {
             continue;
         };
-        let (from, to) = match charge {
-            Charge::Personal => (on_board.0, player.power),
-            Charge::OnBoard => (player.power, on_board.0),
+        // The charge in the battery it comes from, and the charge and capacity of the one it goes to
+        let (from, to, capacity) = match charge {
+            Charge::Personal => (on_board.0, player.power as u32, PERSONAL_CAPACITY as u32),
+            Charge::OnBoard => (player.power as u32, on_board.0, ON_BOARD_CAPACITY),
         };
-        if from == 0 || to == BATTERY_CAPACITY {
+        if from == 0 || to >= capacity {
             screen.charging = None;
             continue;
         }
 
         screen.charge_due += CHARGE_RATE * time.delta_secs();
-        let moved = (screen.charge_due as u8).min(from).min(BATTERY_CAPACITY - to);
+        let moved = (screen.charge_due as u32).min(from).min(capacity - to);
         screen.charge_due -= moved as f32;
+        // Never more than the personal battery has, or has room for, so it fits in its u8
         match charge {
             Charge::Personal => {
                 on_board.0 -= moved;
-                player.power += moved;
+                player.power += moved as u8;
             }
             Charge::OnBoard => {
-                player.power -= moved;
+                player.power -= moved as u8;
                 on_board.0 += moved;
             }
         }
@@ -378,17 +380,17 @@ fn draw_terminal(screen: &TerminalScreen, mut tui: Mut<Tui>, player: &Player, ba
         ])
         .areas(frame.area());
         frame.render_widget(menu, menu_area);
-        frame.render_widget(battery_gauge("Personal battery", player.power), personal_area);
-        frame.render_widget(battery_gauge("On-board battery", on_board.0), on_board_area);
+        frame.render_widget(battery_gauge("Personal battery", player.power as u32, PERSONAL_CAPACITY as u32), personal_area);
+        frame.render_widget(battery_gauge("On-board battery", on_board.0, ON_BOARD_CAPACITY), on_board_area);
     });
 }
 
-fn battery_gauge(title: &str, charge: u8) -> Gauge<'_> {
+fn battery_gauge(title: &str, charge: u32, capacity: u32) -> Gauge<'_> {
     Gauge::default()
         .block(Block::bordered().title(title))
         .gauge_style(Style::new().green())
-        .ratio(charge as f64 / BATTERY_CAPACITY as f64)
-        .label(format!("{charge} / {BATTERY_CAPACITY}"))
+        .ratio(charge as f64 / capacity as f64)
+        .label(format!("{charge} / {capacity}"))
 }
 
 pub struct TerminalScreenPlugin;

@@ -9,9 +9,28 @@
 			"angle" : 0,
 			"angularVelocity" : 0,
 			"awake" : true,
-			"fixture" : 
+			"fixture" :
 			[
-				
+
+				{
+					"circle" :
+					{
+						"center" : 0,
+						"radius" : 0.15
+					},
+					"customProperties" :
+					[
+
+						{
+							"name" : "deposit",
+							"bool" : true
+						}
+					],
+					"friction" : 0.2,
+					"name" : "deposit_fixture",
+					"sensor" : true
+				},
+
 				{
 					"density" : 1,
 					"friction" : 0.2,

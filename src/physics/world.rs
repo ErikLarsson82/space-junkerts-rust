@@ -17,7 +17,10 @@ use crate::interact::Action;
 
 use super::{
     debug::{DebugDrawBuffer, attach_debug_draw},
-    rube::{RubeAction, RubeImage, create_body, interactables_json, json_f32, json_vec2, load_json, rube_image},
+    rube::{
+        RubeAction, RubeImage, create_body, interactables_json, json_f32, json_vec2, load_json, power_indicators_json,
+        rube_image,
+    },
     to_b2, to_vec2,
 };
 
@@ -61,10 +64,17 @@ pub(crate) struct BodyData {
     pub(crate) entity: Option<Entity>,
 }
 
+/// What a fixture is for, from the custom properties set on it in RUBE
+#[derive(Default, Clone, Debug)]
+pub(crate) struct FixtureData {
+    /// The jaws of a claw module, see claw.rs
+    pub(crate) chomp_area: bool,
+}
+
 #[derive(Default, Clone)]
 pub(crate) struct UserData;
 impl UserDataType for UserData {
-    type Fixture = ();
+    type Fixture = FixtureData;
     type Body = BodyData;
     type Joint = ();
 }
@@ -96,6 +106,7 @@ impl InteractableDef {
                 RubeAction::Cargo => Action::Cargo,
                 RubeAction::Battery(charge) => Action::Battery(charge),
                 RubeAction::Terminal => Action::Terminal,
+                RubeAction::Deposit => Action::Deposit,
             },
         })
     }
@@ -107,6 +118,8 @@ pub(crate) struct Prefab {
     pub(crate) image: Option<RubeImage>,
     /// A portal among them leads into a world of its own, which was created along with the body
     pub(crate) interactables: Vec<InteractableDef>,
+    /// Where its power indicators are, relative to the body
+    pub(crate) power_indicators: Vec<B2vec2>,
 }
 
 /// A joint that keeps an entity's body holding on to another body
@@ -432,6 +445,8 @@ impl PhysicsWorlds {
             })
             .collect();
 
+        let power_indicators = power_indicators_json(body_json).collect();
+
         let world = self.get_mut(id);
         let body = create_body(&world.world, body_json);
         body.borrow_mut().set_transform(position, angle);
@@ -440,6 +455,6 @@ impl PhysicsWorlds {
         data.entity = Some(entity);
         body.borrow_mut().set_user_data(&data);
         world.bodies.insert(entity, body);
-        Some(Prefab { image, interactables })
+        Some(Prefab { image, interactables, power_indicators })
     }
 }

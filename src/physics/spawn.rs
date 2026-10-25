@@ -4,6 +4,8 @@ use bevy::prelude::*;
 use box2d_rs::b2_math::B2vec2;
 
 use crate::{
+    power::{UsesPower, spawn_power_indicator},
+    claw::{CLAW_MODULE_PATH, ClawModule},
     interact::{self, Action},
     player::ASTRONAUT_PATH,
     tools::DrillHits,
@@ -11,7 +13,7 @@ use crate::{
 };
 
 use super::{
-    PIXELS_PER_METER, meters_to_world,
+    ART_PIXELS_PER_METER, PIXELS_PER_METER, meters_to_world,
     rube::{RubeImage, load_json, rube_image},
     sync_bodies, to_b2, to_vec2,
     world::{InWorld, PhysicsWorlds, Spawn, WorldId},
@@ -29,8 +31,18 @@ const ICE_PATH: &str = "assets/ice.json";
 const SPAWN_MARGIN: f32 = 1.;
 // Players spawn this far apart, side by side from the spawn point, in meters
 const PLAYER_SPACING: f32 = 0.5;
-// Where the asteroid-a are at the start, from the player spawn point, in meters. Below where the players spawn.
-const START_ASTEROID_A_OFFSETS: [Vec2; 2] = [Vec2::new(0.25, -1.3), Vec2::new(1.25, -1.3)];
+// Where the metals are at the start, from the player spawn point, in meters. Below where the players spawn.
+const START_METALS_OFFSETS: [Vec2; 3] = [Vec2::new(0.25, -1.3), Vec2::new(1.25, -1.3), Vec2::new(2.25, -1.3)];
+// Where the asteroid-a are at the start, from the player spawn point, in meters. A row below the metals.
+const START_ASTEROID_A_OFFSETS: [Vec2; 5] = [
+    Vec2::new(-1.5, -2.3),
+    Vec2::new(-0.5, -2.3),
+    Vec2::new(0.5, -2.3),
+    Vec2::new(1.5, -2.3),
+    Vec2::new(2.5, -2.3),
+];
+// Where the claw module is at the start, from the player spawn point, in meters. To the left of the players.
+const START_CLAW_MODULE_OFFSET: Vec2 = Vec2::new(-1.5, -0.3);
 // Where one of each raw material is at the start, from the player spawn point, in meters. Above where the players spawn.
 const START_RAW_MATERIAL_OFFSETS: [(RawMaterial, Vec2); 3] = [
     (RawMaterial::ElectronicCircuit, Vec2::new(-0.25, 1.)),
@@ -49,7 +61,7 @@ pub(crate) struct AsteroidA;
 
 /// A ship module that stores raw materials
 #[derive(Component)]
-#[require(RawStorage = RawStorage::new(CARGO_MODULE_CAPACITY))]
+#[require(RawStorage = RawStorage::new(CARGO_MODULE_CAPACITY), UsesPower)]
 pub(crate) struct CargoModule;
 
 /// The smallest unit things are made of, floating about as a body of its own
@@ -82,6 +94,15 @@ fn image_sprite(asset_server: &AssetServer, image: &RubeImage) -> Sprite {
     }
 }
 
+/// The middle of the pixel of an image's 1x art that a point is on, all in meters from the body
+fn snap_to_art_pixel(image: &RubeImage, point: Vec2) -> Vec2 {
+    // The art's pixels count from its top left, with Y down
+    let top_left = image.center + Vec2::new(-image.size.x, image.size.y) / 2.;
+    let flip = Vec2::new(1., -1.);
+    let pixel = ((point - top_left) * flip * ART_PIXELS_PER_METER).floor();
+    top_left + (pixel + 0.5) / ART_PIXELS_PER_METER * flip
+}
+
 /// The sprite spawn_prefab draws the body of a RUBE file with, for drawing it where it has no body
 pub(crate) fn prefab_sprite(asset_server: &AssetServer, path: &str) -> Option<Sprite> {
     rube_image(&load_json(path)).map(|image| image_sprite(asset_server, &image))
@@ -92,14 +113,20 @@ fn spawn_deep_space(mut commands: Commands, asset_server: Res<AssetServer>, mut 
 
     // Enough to build the schematic the players start with. Later the drill makes them.
     if let Some((position, _)) = worlds.get(WorldId::DEEP_SPACE).player_spawn {
-        for offset in START_ASTEROID_A_OFFSETS {
+        for offset in START_METALS_OFFSETS {
             let at = position + to_b2(offset);
-            spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, ASTEROID_A_PATH, at, 0., AsteroidA);
+            spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, METAL_PATH, at, 0., RawMaterial::Metal);
         }
         for (material, offset) in START_RAW_MATERIAL_OFFSETS {
             let at = position + to_b2(offset);
             spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, material.path(), at, 0., material);
         }
+        for offset in START_ASTEROID_A_OFFSETS {
+            let at = position + to_b2(offset);
+            spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, ASTEROID_A_PATH, at, 0., AsteroidA);
+        }
+        let at = position + to_b2(START_CLAW_MODULE_OFFSET);
+        spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CLAW_MODULE_PATH, at, 0., ClawModule::default());
     }
 }
 
@@ -162,8 +189,17 @@ pub(crate) fn spawn_prefab(
         id.render_layers(),
         marker,
     ));
-    if let Some(image) = prefab.image {
-        commands.entity(entity).insert(image_sprite(asset_server, &image));
+    if let Some(image) = &prefab.image {
+        commands.entity(entity).insert(image_sprite(asset_server, image));
+    }
+    for center in prefab.power_indicators {
+        // An indicator is one pixel of the art, so it is moved onto the pixel it is on
+        let center = match &prefab.image {
+            Some(image) => snap_to_art_pixel(image, to_vec2(center)),
+            None => to_vec2(center),
+        };
+        let indicator = spawn_power_indicator(commands, id, center);
+        commands.entity(entity).add_child(indicator);
     }
     for interactable in prefab.interactables {
         // A child of the prefab, so it follows the body around

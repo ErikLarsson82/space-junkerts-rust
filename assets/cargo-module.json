@@ -17,21 +17,22 @@
 					{
 						"center" : 
 						{
-							"x" : -0.2252252101898193,
-							"y" : -0.2288564145565033
+							"x" : 0.2739628851413727,
+							"y" : 0.3243995308876038
 						},
-						"radius" : 0.1435372978448868
+						"radius" : 0.02969493530690670
 					},
 					"customProperties" : 
 					[
 						
 						{
-							"name" : "portal_to",
-							"string" : "cargo-module-layout"
+							"bool" : true,
+							"name" : "power_indicator"
 						}
 					],
+					"density" : 1,
 					"friction" : 0.2,
-					"name" : "portal_fixture",
+					"name" : "power-indicator",
 					"sensor" : true
 				},
 				
@@ -59,11 +60,39 @@
 							]
 						}
 					}
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : -0.2252252101898193,
+							"y" : -0.2288564145565033
+						},
+						"radius" : 0.1435372978448868
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "portal_to",
+							"string" : "cargo-module-layout"
+						}
+					],
+					"friction" : 0.2,
+					"name" : "portal_fixture",
+					"sensor" : true
 				}
 			],
 			"linearVelocity" : 0,
-			"massData-I" : 0.2990227639675140,
-			"massData-mass" : 2.678907632827759,
+			"massData-I" : 0.2995234429836273,
+			"massData-center" : 
+			{
+				"x" : 0.0002830087032634765,
+				"y" : 0.0003351106715854257
+			},
+			"massData-mass" : 2.681677818298340,
 			"name" : "cargo-module-body",
 			"position" : 0,
 			"type" : 2

@@ -1,11 +1,13 @@
 use bevy::{camera::visibility::RenderLayers, input::InputSystems, prelude::*, sprite::Anchor, window::{PrimaryWindow, WindowMode, WindowResized, WindowResolution}};
 
 mod camera;
+mod claw;
 mod construction;
 mod interact;
 mod inventory;
 mod physics;
 mod player;
+mod power;
 mod storage;
 mod terminal;
 mod tools;
@@ -60,7 +62,20 @@ fn main() {
                     }),
                     ..default()
                 }),)
-        .add_plugins((physics::PhysicsPlugin, player::PlayerPlugin, camera::CameraPlugin, interact::InteractPlugin, tools::ToolsPlugin, terminal::TerminalScreenPlugin, construction::ConstructionPlugin, inventory::InventoryPlugin))
+        .add_plugins(
+            (
+                physics::PhysicsPlugin,
+                player::PlayerPlugin,
+                camera::CameraPlugin,
+                interact::InteractPlugin,
+                tools::ToolsPlugin,
+                terminal::TerminalScreenPlugin,
+                construction::ConstructionPlugin,
+                inventory::InventoryPlugin,
+                claw::ClawPlugin,
+                power::PowerPlugin,
+            )
+        )
         .add_systems(Startup, spawn_hud)
         // Before Update, so every system in Update sees the buttons pressed in this frame, and only in this frame
         .add_systems(PreUpdate, read_gamepads.after(InputSystems))

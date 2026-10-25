@@ -17,6 +17,8 @@ pub(crate) use world::{InWorld, InteractableDef, LinkKind, PhysicsWorld, Physics
 /// Screen pixels (on the 4x canvas) per box2d meter, so 20 px of 1x art is 1 m.
 /// A RUBE image has to be scaled to its 1x pixel height / 20 to be drawn at its own size.
 pub(crate) const PIXELS_PER_METER: f32 = 80.;
+/// Pixels of 1x art per box2d meter
+pub(crate) const ART_PIXELS_PER_METER: f32 = 20.;
 const STEPS_PER_SECOND: f64 = 60.;
 /// The space cloud slows everything down until it stops, so nothing floats around forever.
 /// The damping it adds to the speed and the turning of every body, per second. 0 turns it off.

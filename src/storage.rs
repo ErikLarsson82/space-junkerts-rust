@@ -38,6 +38,13 @@ impl RawStorage {
         self.total() >= self.capacity
     }
 
+    /// Takes out up to `amount` units, and gives how many there were to take
+    pub(crate) fn take(&mut self, material: RawMaterial, amount: u32) -> u32 {
+        let taken = amount.min(self.counts[material as usize]);
+        self.counts[material as usize] -= taken;
+        taken
+    }
+
     /// Stores one unit, if there is room for it
     pub(crate) fn add(&mut self, material: RawMaterial) -> bool {
         if self.is_full() {

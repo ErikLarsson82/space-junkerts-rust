@@ -92,6 +92,7 @@ struct PlayerSprites {
     drill: Handle<Image>,
     emp: Handle<Image>,
     battery: Handle<Image>,
+    battery_empty: Handle<Image>,
     schematic: Handle<Image>,
     welder: Handle<Image>,
     tether: Handle<Image>,
@@ -119,6 +120,7 @@ fn load_player_sprites(
         drill: asset_server.load("4x/astronaut-drill-idle.png"),
         emp: asset_server.load("4x/astronaut-emp-idle.png"),
         battery: asset_server.load("4x/astronaut-battery-power.png"),
+        battery_empty: asset_server.load("4x/astronaut-battery-empty.png"),
         schematic: asset_server.load("4x/astronaut-schematic.png"),
         welder: asset_server.load("4x/astronaut-welder.png"),
         tether: asset_server.load("4x/astronaut-tether.png"),
@@ -240,6 +242,7 @@ fn animate_players(time: Res<Time>, sprites: Res<PlayerSprites>, mut players: Qu
             let (image, sheet) = match (player.in_hands, player.active) {
                 (None, false) => (&sprites.idle, None),
                 (None, true) => (&sprites.grabbing, None),
+                (Some(Equipment::Battery), _) if player.power == 0 => (&sprites.battery_empty, None),
                 (Some(Equipment::Battery), _) => (&sprites.battery, None),
                 (Some(Equipment::Schematic), _) => (&sprites.schematic, None),
                 (Some(Equipment::Welder), _) => (&sprites.welder, None),

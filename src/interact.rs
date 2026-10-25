@@ -42,18 +42,30 @@ pub(crate) enum Action {
     /// With its charge
     Battery(i32),
     Terminal,
+    /// Empties what the player carries into the construction site it is on, see construction.rs
+    Deposit,
+}
+
+/// A player interacted with the deposit of a construction site
+#[derive(Message)]
+pub(crate) struct DepositRequested {
+    pub(crate) player: Entity,
+    /// The construction site the deposit is on
+    pub(crate) site: Entity,
 }
 
 impl Action {
-    /// The art of an interactable in the world `id`
-    fn sprite(self, id: WorldId) -> &'static str {
+    /// The art of an interactable in the world `id`. None for one that is drawn by what it is on.
+    fn sprite(self, id: WorldId) -> Option<&'static str> {
         match self {
             // A hatch is seen from the outside in deep space
-            Action::Portal(_) if id == WorldId::DEEP_SPACE => "4x/hatch-exterior.png",
-            Action::Portal(_) => "4x/hatch-interior.png",
-            Action::Cargo => "4x/cargo-interior.png",
-            Action::Battery(_) => "4x/battery-interior.png",
-            Action::Terminal => "4x/terminal.png",
+            Action::Portal(_) if id == WorldId::DEEP_SPACE => Some("4x/hatch-exterior.png"),
+            Action::Portal(_) => Some("4x/hatch-interior.png"),
+            Action::Cargo => Some("4x/cargo-interior.png"),
+            Action::Battery(_) => Some("4x/battery-interior.png"),
+            Action::Terminal => Some("4x/terminal.png"),
+            // The construction site is the art
+            Action::Deposit => None,
         }
     }
 
@@ -66,9 +78,12 @@ impl Action {
     }
 }
 
-/// The charge of an on-board battery, which starts at what its RUBE file says
+/// An on-board battery is full at this charge, 1000 times the battery an astronaut carries
+pub(crate) const ON_BOARD_CAPACITY: u32 = 100_000;
+
+/// The charge of an on-board battery. Its RUBE file gives what it starts at, in percent of ON_BOARD_CAPACITY.
 #[derive(Component)]
-pub(crate) struct BatteryCharge(pub(crate) u8);
+pub(crate) struct BatteryCharge(pub(crate) u32);
 
 /// Plays the frames of a sprite's sheet over and over
 #[derive(Component)]
@@ -84,6 +99,7 @@ struct HelpTextSprites {
     cargo: Handle<Image>,
     battery: Handle<Image>,
     terminal: Handle<Image>,
+    deposit: Handle<Image>,
 }
 
 impl HelpTextSprites {
@@ -93,6 +109,7 @@ impl HelpTextSprites {
             Action::Cargo => &self.cargo,
             Action::Battery(_) => &self.battery,
             Action::Terminal => &self.terminal,
+            Action::Deposit => &self.deposit,
         }
     }
 }
@@ -154,6 +171,7 @@ fn load_help_texts(mut commands: Commands, asset_server: Res<AssetServer>) {
         cargo: asset_server.load("4x/help-text/help-text-cargo.png"),
         battery: asset_server.load("4x/help-text/help-text-battery.png"),
         terminal: asset_server.load("4x/help-text/help-text-terminal.png"),
+        deposit: asset_server.load("4x/help-text/help-text-deposit.png"),
     });
 }
 
@@ -167,22 +185,26 @@ pub(crate) fn spawn_interactable(
 ) -> Entity {
     let entity = commands.spawn((
         Interactable { action: def.action, radius: def.radius, lit: false },
-        Sprite::from_image(asset_server.load(def.action.sprite(id))),
         Transform::from_translation(translation),
+        Visibility::default(),
         InWorld(id),
         id.render_layers(),
     )).id();
+    let Some(sprite) = def.action.sprite(id) else {
+        return entity;
+    };
+    commands.entity(entity).insert(Sprite::from_image(asset_server.load(sprite)));
 
     if def.action == Action::Cargo {
         commands.entity(entity).insert(CargoInventory::default());
     }
     if let Action::Battery(charge) = def.action {
-        commands.entity(entity).insert(BatteryCharge(charge.clamp(0, 100) as u8));
+        commands.entity(entity).insert(BatteryCharge(charge.clamp(0, 100) as u32 * ON_BOARD_CAPACITY / 100));
     }
     if let Some((frame_size, frames)) = def.action.sprite_sheet() {
         let layout = asset_server.add(TextureAtlasLayout::from_grid(frame_size, frames, 1, None, None));
         commands.entity(entity).insert((
-            Sprite::from_atlas_image(asset_server.load(def.action.sprite(id)), TextureAtlas { layout, index: 0 }),
+            Sprite::from_atlas_image(asset_server.load(sprite), TextureAtlas { layout, index: 0 }),
             Animation { frames: frames as usize, timer: Timer::from_seconds(FRAME_SECONDS, TimerMode::Repeating) },
         ));
     }
@@ -293,7 +315,8 @@ fn scan_interactables(
 fn glow_interactables(
     time: Res<Time>,
     focuses: Query<&Focus>,
-    mut interactables: Query<(Entity, &Interactable, &GlobalTransform, &mut Sprite)>,
+    // An interactable without art of its own only gets the rings
+    mut interactables: Query<(Entity, &Interactable, &GlobalTransform, Option<&mut Sprite>)>,
     mut gizmos: Gizmos,
 ) {
     // Goes from 0 to 1 over and over
@@ -301,7 +324,9 @@ fn glow_interactables(
 
     for (entity, interactable, transform, mut sprite) in &mut interactables {
         if !interactable.lit {
-            if sprite.color != Color::WHITE {
+            if let Some(sprite) = &mut sprite
+                && sprite.color != Color::WHITE
+            {
                 sprite.color = Color::WHITE;
             }
             continue;
@@ -309,11 +334,12 @@ fn glow_interactables(
         let position = transform.translation().truncate();
         let radius = interactable.radius * PIXELS_PER_METER;
 
-        if focuses.iter().any(|focus| focus.0 == Some(entity)) {
-            sprite.color = GLOW_COLOR;
+        let focused = focuses.iter().any(|focus| focus.0 == Some(entity));
+        if focused {
             gizmos.circle_2d(position, radius, GLOW_COLOR);
-        } else {
-            sprite.color = GLOW_COLOR.mix(&Color::WHITE, pulse);
+        }
+        if let Some(sprite) = &mut sprite {
+            sprite.color = if focused { GLOW_COLOR } else { GLOW_COLOR.mix(&Color::WHITE, pulse) };
         }
         let ring_radius = radius * (1. + pulse * (GLOW_RING_GROWTH - 1.));
         gizmos.circle_2d(position, ring_radius, GLOW_COLOR.with_alpha(1. - pulse));
@@ -326,6 +352,7 @@ pub(crate) fn interact(
     mut worlds: NonSendMut<PhysicsWorlds>,
     mut players: Query<(Entity, &ControllerInput, &mut Focus, &mut InWorld, &mut TerminalScreen, &mut InventoryScreen), With<Player>>,
     interactables: Query<(&Interactable, &InWorld, &GlobalTransform, Option<&ChildOf>), Without<Player>>,
+    mut deposits: MessageWriter<DepositRequested>,
 ) {
     for (entity, controller_input, mut focus, mut in_world, mut terminal, mut inventory) in &mut players {
         if !controller_input.interact {
@@ -383,6 +410,12 @@ pub(crate) fn interact(
                     .and_then(|(.., parent)| parent.map(ChildOf::parent));
                 terminal.open_terminal(module);
             }
+            Action::Deposit => {
+                // A deposit is a child of its construction site
+                if let Some((.., Some(parent))) = interactables.get(target).ok() {
+                    deposits.write(DepositRequested { player: entity, site: parent.parent() });
+                }
+            }
         }
     }
 }
@@ -420,7 +453,8 @@ pub struct InteractPlugin;
 
 impl Plugin for InteractPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, load_help_texts)
+        app.add_message::<DepositRequested>()
+            .add_systems(Startup, load_help_texts)
             .add_systems(Update, (
                 // Acts on what was focused in the previous frame, which is what the player saw when it pressed
                 interact,

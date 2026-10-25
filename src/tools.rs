@@ -448,31 +448,43 @@ fn drill(
     }
 
     for (id, chunk) in broken {
-        // Two drills can break the same one in the same step
-        let Some(body) = worlds.get(id).bodies.get(&chunk) else {
-            continue;
-        };
-        let (position, angle, velocity) = {
-            let body = body.borrow();
-            (body.get_position(), body.get_angle(), body.get_linear_velocity())
-        };
-        worlds.get_mut(id).remove(chunk);
-        commands.entity(chunk).despawn();
-
-        let Some(material) = chunk_yield() else {
-            continue;
-        };
-        let spawned = spawn_prefab(&mut commands, &asset_server, &mut worlds, id, material.path(), position, angle, material);
-        if let Some(spawned) = spawned {
-            worlds.get(id).bodies[&spawned].borrow_mut().set_linear_velocity(velocity);
-        }
+        break_asteroid_a(&mut commands, &asset_server, &mut worlds, id, chunk, &CHUNK_YIELD);
     }
 }
 
-/// What a broken asteroid-a leaves behind, picked by the chances in CHUNK_YIELD
-fn chunk_yield() -> Option<RawMaterial> {
+/// Destroys an asteroid-a, and leaves one raw material where it was, picked by the chances in `yields`.
+/// Whatever chance is left over leaves nothing. Must not be called during a step.
+pub(crate) fn break_asteroid_a(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    worlds: &mut PhysicsWorlds,
+    id: WorldId,
+    chunk: Entity,
+    yields: &[(RawMaterial, f32)],
+) {
+    // Two drills can break the same one in the same step
+    let Some(body) = worlds.get(id).bodies.get(&chunk) else {
+        return;
+    };
+    let (position, angle, velocity) = {
+        let body = body.borrow();
+        (body.get_position(), body.get_angle(), body.get_linear_velocity())
+    };
+    worlds.get_mut(id).remove(chunk);
+    commands.entity(chunk).despawn();
+
+    let Some(material) = roll_yield(yields) else {
+        return;
+    };
+    let spawned = spawn_prefab(commands, asset_server, worlds, id, material.path(), position, angle, material);
+    if let Some(spawned) = spawned {
+        worlds.get(id).bodies[&spawned].borrow_mut().set_linear_velocity(velocity);
+    }
+}
+
+fn roll_yield(yields: &[(RawMaterial, f32)]) -> Option<RawMaterial> {
     let mut roll = fastrand::f32();
-    for (material, chance) in CHUNK_YIELD {
+    for &(material, chance) in yields {
         if roll < chance {
             return Some(material);
         }

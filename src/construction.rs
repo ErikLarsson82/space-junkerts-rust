@@ -1,15 +1,16 @@
-//! Placing a schematic as a construction site, and building the module it shows once enough asteroid is brought to it
+//! Placing a schematic as a construction site, and building the module it shows once enough raw materials are brought to it
 
 use bevy::prelude::*;
 use box2d_rs::b2_math::B2vec2;
 
 use crate::{
     ControllerInput,
+    interact::{self, DepositRequested},
     physics::{
-        self, AsteroidA, CARGO_MODULE_PATH, CargoModule, InWorld, PhysicsWorlds, WorldId, meters_to_world, prefab_sprite, spawn_prefab,
-        to_vec2,
-    },
-    player::{Equipment, Player},
+        self, CARGO_MODULE_PATH, CargoModule, InWorld, PhysicsWorlds, RawMaterial, WorldId, meters_to_world,
+        prefab_sprite, spawn_prefab, to_vec2,
+    }, player::{Equipment, Player},
+    storage::RawStorage,
 };
 
 const SCHEMATIC_PATH: &str = "assets/schematic-construction-area.json";
@@ -23,13 +24,32 @@ const PREVIEW_ALPHA: f32 = 0.4;
 const SITE_Z: f32 = 0.8;
 // The preview is drawn in front of everything but the players
 const PREVIEW_Z: f32 = 1.5;
-// This many asteroid-a have to be brought to a construction site before it is built
-const ASTEROID_A_NEEDED: u32 = 2;
+// This many metal pieces have to be brought to a construction site before it is built
+const METAL_NEEDED: u32 = 3;
+// This many electronic circuits have to be brought to a construction site before it is built
+const ELECTRONIC_CIRCUIT_NEEDED: u32 = 1;
 
-/// A placed schematic. Its sensor takes in the asteroid-a that touch it, and it turns into a cargo module once it has enough.
+/// A placed schematic. Its sensor takes in the raw materials that touch it, and it turns into a cargo module once it
+/// has enough of each.
 #[derive(Component, Default)]
 struct ConstructionSite {
-    asteroid_a: u32,
+    metal: u32,
+    electronic_circuit: u32,
+}
+
+impl ConstructionSite {
+    /// How many of a raw material the site has, and how many it needs. None for one it doesn't take.
+    fn material(&mut self, material: RawMaterial) -> Option<(&mut u32, u32)> {
+        match material {
+            RawMaterial::Metal => Some((&mut self.metal, METAL_NEEDED)),
+            RawMaterial::ElectronicCircuit => Some((&mut self.electronic_circuit, ELECTRONIC_CIRCUIT_NEEDED)),
+            RawMaterial::Ice => None,
+        }
+    }
+
+    fn is_complete(&self) -> bool {
+        self.metal >= METAL_NEEDED && self.electronic_circuit >= ELECTRONIC_CIRCUIT_NEEDED
+    }
 }
 
 /// Holding the right trigger with a schematic in the hands shows where it will be placed, and letting go places it.
@@ -115,14 +135,50 @@ fn place_schematics(
     }
 }
 
-/// Takes in the asteroid-a that touch a construction site, and builds the cargo module once it has enough.
+/// Interacting with the deposit of a construction site with the box in the hands moves what the astronaut carries
+/// into the site, as much of each as it still needs. build_constructions builds it if that was enough.
+fn deposit_raw_materials(
+    mut deposits: MessageReader<DepositRequested>,
+    mut players: Query<(&Player, &mut RawStorage)>,
+    mut sites: Query<&mut ConstructionSite>,
+) {
+    for deposit in deposits.read() {
+        let (Ok((player, mut storage)), Ok(mut site)) = (players.get_mut(deposit.player), sites.get_mut(deposit.site)) else {
+            continue;
+        };
+        if player.in_hands != Some(Equipment::Box) {
+            continue;
+        }
+
+        let mut moved = 0;
+        for material in RawMaterial::ALL {
+            let Some((count, needed)) = site.material(material) else {
+                continue;
+            };
+            let taken = storage.take(material, needed.saturating_sub(*count));
+            *count += taken;
+            moved += taken;
+        }
+        if moved > 0 {
+            info!(
+                "Player {} deposited {moved}, the construction site has {}/{METAL_NEEDED} metal and \
+                 {}/{ELECTRONIC_CIRCUIT_NEEDED} electronic circuits",
+                player.number + 1, site.metal, site.electronic_circuit,
+            );
+        }
+    }
+}
+
+/// Takes in the raw materials that touch a construction site, as long as it still needs them, and builds the cargo
+/// module once it has enough of each.
 /// After the step, as bodies can't be destroyed during it.
 fn build_constructions(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut worlds: NonSendMut<PhysicsWorlds>,
     mut sites: Query<(Entity, &InWorld, &mut ConstructionSite)>,
-    asteroids: Query<(), With<AsteroidA>>,
+    // A filter can only ask whether an entity has a component, not what is in it, so the value is matched below
+    raw_materials: Query<&RawMaterial>,
 ) {
     for (site, in_world, mut construction) in &mut sites {
         let world = worlds.get_mut(in_world.0);
@@ -130,26 +186,34 @@ fn build_constructions(
             continue;
         };
 
-        let touching: Vec<Entity> = body.borrow().get_contact_list().iter().filter_map(|edge| {
+        // Each raw material that touches the site, with which one it is
+        let touching: Vec<(Entity, RawMaterial)> = body.borrow().get_contact_list().iter().filter_map(|edge| {
             let edge = edge.borrow();
             if !edge.contact.upgrade()?.borrow().get_base().is_touching() {
                 return None;
             }
-            edge.other.upgrade()?.borrow().get_user_data()?.entity
-        }).filter(|entity| asteroids.contains(*entity)).collect();
+            let entity = edge.other.upgrade()?.borrow().get_user_data()?.entity?;
+            Some((entity, *raw_materials.get(entity).ok()?))
+        }).collect();
 
-        for asteroid in touching {
-            // An asteroid touching with more than one fixture is only taken in once
-            if construction.asteroid_a >= ASTEROID_A_NEEDED || !world.bodies.contains_key(&asteroid) {
+        for (entity, material) in touching {
+            let Some((count, needed)) = construction.material(material) else {
+                continue;
+            };
+            // One touching with more than one fixture is only taken in once
+            if *count >= needed || !world.bodies.contains_key(&entity) {
                 continue;
             }
-            world.remove(asteroid);
-            commands.entity(asteroid).despawn();
-            construction.asteroid_a += 1;
-            info!("Construction site has {}/{ASTEROID_A_NEEDED} asteroid-a", construction.asteroid_a);
+            *count += 1;
+            world.remove(entity);
+            commands.entity(entity).despawn();
+            info!(
+                "Construction site has {}/{METAL_NEEDED} metal and {}/{ELECTRONIC_CIRCUIT_NEEDED} electronic circuits",
+                construction.metal, construction.electronic_circuit,
+            );
         }
 
-        if construction.asteroid_a >= ASTEROID_A_NEEDED {
+        if construction.is_complete() {
             let (position, angle) = {
                 let body = world.bodies[&site].borrow();
                 (body.get_position(), body.get_angle())
@@ -167,6 +231,6 @@ impl Plugin for ConstructionPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(FixedUpdate, build_constructions.after(physics::step_physics))
             // After the sync, so the preview is placed from where the player is in this frame
-            .add_systems(Update, (add_previews, place_schematics.after(physics::sync_bodies)));
+            .add_systems(Update, (add_previews, place_schematics.after(physics::sync_bodies), deposit_raw_materials.after(interact::interact)));
     }
 }

@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::{
     PIXELS_PER_METER, SPACE_DRAG, to_vec2,
-    world::{BodyData, UserData},
+    world::{BodyData, FixtureData, UserData},
 };
 
 // How far a RUBE image's size can be from the size of its art before it is reported, 0.01 = 1%
@@ -62,6 +62,7 @@ pub(crate) fn create_body(world: &B2worldPtr<UserData>, json: &Value) -> BodyPtr
             friction: json_f32(&fixture["friction"]),
             restitution: json_f32(&fixture["restitution"]),
             is_sensor,
+            user_data: Some(FixtureData { chomp_area: json_custom_bool(fixture, "chomp_area") }),
             ..default()
         };
 
@@ -96,6 +97,7 @@ pub(crate) enum RubeAction<'a> {
     /// battery, with its charge
     Battery(i32),
     Terminal,
+    Deposit,
 }
 
 /// The circle and the action of every fixture of a json body that the player can interact with
@@ -109,11 +111,20 @@ pub(crate) fn interactables_json(json: &Value) -> impl Iterator<Item = (&Value, 
             RubeAction::Battery(charge as i32)
         } else if json_custom_bool(fixture, "terminal") {
             RubeAction::Terminal
+        } else if json_custom_bool(fixture, "deposit") {
+            RubeAction::Deposit
         } else {
             return None;
         };
         Some((fixture.get("circle")?, action))
     })
+}
+
+/// The centers of the circle fixtures of a json body with the custom property power_indicator, relative to the body
+pub(crate) fn power_indicators_json(json: &Value) -> impl Iterator<Item = B2vec2> + '_ {
+    json["fixture"].as_array().into_iter().flatten()
+        .filter(|fixture| json_custom_bool(fixture, "power_indicator"))
+        .filter_map(|fixture| Some(json_vec2(&fixture.get("circle")?["center"])))
 }
 
 /// The first image of a RUBE file.
