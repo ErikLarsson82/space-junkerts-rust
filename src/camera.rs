@@ -1,7 +1,7 @@
 use bevy::{camera::{ScalingMode, Viewport, visibility::RenderLayers}, prelude::*};
 
 use crate::{
-    ControllerInput, HUD_WIDTH, NATIVE,
+    ControllerInput, HUD_WIDTH, NATIVE, Sandbox,
     interact::Interactable,
     physics::{self, InWorld, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds, WorldId, meters_to_world},
     player::PlayerParts,
@@ -34,9 +34,10 @@ pub(crate) struct ZoomEnabled {
     pub(crate) enabled: bool
 }
 
-/// The world the main view shows. Select on any controller cycles through deep space and the modules in it.
+/// The world the main view shows. It is picked in a terminal's Camera menu, and in sandbox mode Select on any
+/// controller also cycles through deep space and the modules in it.
 #[derive(Resource)]
-struct MainView(WorldId);
+pub(crate) struct MainView(pub(crate) WorldId);
 
 /// Where a camera looks, in bevy world units
 #[derive(Clone, Copy)]
@@ -151,25 +152,20 @@ fn show_gizmos_in_every_world(worlds: NonSend<PhysicsWorlds>, mut gizmo_config: 
     }
 }
 
-/// Select on any controller switches the main view to the next world: deep space, then the modules in the
-/// order they were made. When the module of the world it shows is destroyed, it goes back to deep space.
+/// In sandbox mode, Select on any controller switches the main view to the next world: deep space, then the modules
+/// in the order they were made, derelicts too. When the module of the world it shows is destroyed, it goes back to
+/// deep space.
 fn update_main_view(
     gamepads: Query<&Gamepad>,
     interactables: Query<&Interactable>,
     worlds: NonSend<PhysicsWorlds>,
     mut main_view: ResMut<MainView>,
     camera: Single<(&mut Transform, &mut Projection, &mut RenderLayers), With<CameraMarker>>,
+    sandbox: Res<Sandbox>,
 ) {
-    // A module can be viewed for as long as the portal that leads into it from deep space is there
-    let mut options: Vec<WorldId> = interactables.iter()
-        .filter_map(Interactable::leads_to)
-        .filter(|id| *id != WorldId::DEEP_SPACE)
-        .collect();
-    options.push(WorldId::DEEP_SPACE);
-    options.sort();
-    options.dedup();
+    let options = view_options(interactables.iter());
 
-    let next = if gamepads.iter().any(|gamepad| gamepad.just_pressed(GamepadButton::Select)) {
+    let next = if sandbox.0 && gamepads.iter().any(|gamepad| gamepad.just_pressed(GamepadButton::Select)) {
         let index = options.iter().position(|id| *id == main_view.0).map_or(0, |index| (index + 1) % options.len());
         options[index]
     } else if !options.contains(&main_view.0) {
@@ -193,6 +189,40 @@ fn update_main_view(
         ortho.scale = view.scale;
     }
     *layers = main_view.0.render_layers();
+}
+
+/// The worlds the main view can show: deep space, then the modules in the order they were made.
+/// A module can be viewed for as long as the portal that leads into it from deep space is there.
+pub(crate) fn view_options<'a>(interactables: impl Iterator<Item = &'a Interactable>) -> Vec<WorldId> {
+    let mut options: Vec<WorldId> = interactables
+        .filter_map(Interactable::leads_to)
+        .filter(|id| *id != WorldId::DEEP_SPACE)
+        .collect();
+    options.push(WorldId::DEEP_SPACE);
+    options.sort();
+    options.dedup();
+    options
+}
+
+/// A name for each of `options`, from the RUBE file of its world: "cargo-module-layout" is "Cargo module".
+/// Where several have the same name they are numbered in order, "Cargo module #1" and "Cargo module #2".
+pub(crate) fn view_names(options: &[WorldId], worlds: &PhysicsWorlds) -> Vec<String> {
+    let names: Vec<String> = options.iter()
+        .map(|id| {
+            let name = worlds.get(*id).name.trim_end_matches("-layout").replace('-', " ");
+            let mut letters = name.chars();
+            letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+        })
+        .collect();
+    names.iter().enumerate()
+        .map(|(index, name)| {
+            if names.iter().filter(|other| *other == name).count() == 1 {
+                return name.clone();
+            }
+            let number = names[..=index].iter().filter(|other| *other == name).count();
+            format!("{name} #{number}")
+        })
+        .collect()
 }
 
 /// Centers the backdrop of the world `id` on the screen, or in the part the HUD leaves free if it fits there

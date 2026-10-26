@@ -31,9 +31,9 @@ const CHUNK_BACK: f32 = 0.2;
 const CHUNK_SIDE: f32 = 0.25;
 // After one hit of the drill a cooldown is required to be enabled again
 const DRILL_SECOND_COOLDOWN: f32 = 0.5;
-const HITS_TO_BREAK_CHUNK: u8 = 3;
+const HITS_TO_BREAK_CHUNK: u8 = 1;
 // What a broken asteroid-a leaves behind, with the chance of each. Whatever is left over leaves nothing.
-const CHUNK_YIELD: [(RawMaterial, f32); 2] = [(RawMaterial::Metal, 0.2), (RawMaterial::Ice, 0.2)];
+const CHUNK_YIELD: [(RawMaterial, f32); 2] = [(RawMaterial::Metal, 0.5), (RawMaterial::Ice, 0.5)];
 // Speed a chunk drifts off with, back and to the side, in m/s. On top of the speed of the asteroid where it broke off.
 const CHUNK_BACK_SPEED: f32 = 0.3;
 const CHUNK_SIDE_SPEED: f32 = 0.5;

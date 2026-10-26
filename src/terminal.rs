@@ -17,10 +17,12 @@ use ratatui::{
 
 use crate::{
     ControllerInput, Sandbox,
+    camera::{MainView, view_names, view_options},
     crafting::Recipe,
-    interact::{BatteryCharge, ON_BOARD_CAPACITY},
+    derelict::Derelict,
+    interact::{BatteryCharge, Interactable, ON_BOARD_CAPACITY},
     inventory::{CargoInventory, equipment_name},
-    physics::{InWorld, RawMaterial},
+    physics::{InWorld, PhysicsWorlds, RawMaterial, WorldId},
     player::{PERSONAL_CAPACITY, Player, PlayerParts},
     power::Powered,
     storage::RawStorage,
@@ -47,6 +49,8 @@ enum Menu {
     Craft,
     /// Only says the module has no power, for a panel that needs it, see TerminalScreen::open_power_off
     PowerOff,
+    /// The worlds the main view can show, see camera.rs
+    Camera,
 }
 
 /// Which battery is being charged, from the other one
@@ -69,6 +73,8 @@ enum Command {
     Charge(Charge),
     /// Something done to the ship module the terminal is in, see choose_in_terminals
     Do(Task),
+    /// Can't be chosen, and is shown grayed out
+    Disabled,
 }
 
 /// What a terminal does to its ship module
@@ -78,6 +84,50 @@ enum Task {
     Craft(Recipe),
     /// Moves the raw materials the player carries into the module's storage, as much as there is room for
     MoveToModule,
+    /// Shows this world in the main view
+    View(WorldId),
+}
+
+/// What the Camera menu lists: the worlds the main view can show, with a name each and whether the module it is the
+/// inside of is derelict, and the one it shows now
+struct Views {
+    options: Vec<(WorldId, String, bool)>,
+    shown: WorldId,
+}
+
+impl Views {
+    fn new(
+        interactables: &Query<(&Interactable, Option<&ChildOf>)>,
+        derelicts: &Query<(), With<Derelict>>,
+        worlds: &PhysicsWorlds,
+        main_view: &MainView,
+    ) -> Self {
+        let options = view_options(interactables.iter().map(|(interactable, _)| interactable));
+        let names = view_names(&options, worlds);
+        // A derelict module's inside is the world its portal leads into
+        let is_derelict = |id: WorldId| interactables.iter().any(|(interactable, parent)| {
+            interactable.leads_to() == Some(id) && parent.is_some_and(|parent| derelicts.contains(parent.parent()))
+        });
+        let options = options.into_iter().zip(names).map(|(id, name)| (id, name, is_derelict(id))).collect();
+        Self { options, shown: main_view.0 }
+    }
+}
+
+impl Menu {
+    /// The entries of the menu, made up as the game goes for the ones that change
+    fn current_entries(self, sandbox: bool, views: &Views) -> Vec<(String, Command)> {
+        match self {
+            // A derelict can't be watched until it has power
+            Menu::Camera => views.options.iter()
+                .map(|(id, name, derelict)| match (*derelict, *id == views.shown) {
+                    (true, _) => (format!("{name} (derelict)"), Command::Disabled),
+                    (false, true) => (format!("{name} (on main view)"), Command::Do(Task::View(*id))),
+                    (false, false) => (name.clone(), Command::Do(Task::View(*id))),
+                })
+                .collect(),
+            _ => self.entries(sandbox).iter().map(|(name, command)| (name.to_string(), *command)).collect(),
+        }
+    }
 }
 
 impl Menu {
@@ -88,12 +138,14 @@ impl Menu {
                 ("Open folder", Command::Open(Menu::Folder)),
                 ("Log 4", Command::Log),
                 ("Craft", Command::Open(Menu::Craft)),
+                ("Camera", Command::Open(Menu::Camera)),
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
                 ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
                 ("Move materials to ship module", Command::Do(Task::MoveToModule)),
             ],
             Menu::Root => &[
                 ("Craft", Command::Open(Menu::Craft)),
+                ("Camera", Command::Open(Menu::Camera)),
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
                 ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
                 ("Move materials to ship module", Command::Do(Task::MoveToModule)),
@@ -116,7 +168,8 @@ impl Menu {
                 ("Charge personal battery", Command::Charge(Charge::Personal)),
                 ("Charge on-board battery", Command::Charge(Charge::OnBoard)),
             ],
-            Menu::AstronautInventory | Menu::ModuleInventory | Menu::PowerOff => &[],
+            // The Camera menu's entries change as the game goes, see current_entries
+            Menu::AstronautInventory | Menu::ModuleInventory | Menu::PowerOff | Menu::Camera => &[],
         }
     }
 }
@@ -257,8 +310,13 @@ fn choose_in_terminals(
     mut modules: Query<&mut RawStorage, Without<TerminalScreen>>,
     mut cargo_holds: Query<(&InWorld, &mut CargoInventory)>,
     powered: Query<(), With<Powered>>,
+    interactables: Query<(&Interactable, Option<&ChildOf>)>,
+    derelicts: Query<(), With<Derelict>>,
+    worlds: NonSend<PhysicsWorlds>,
+    mut main_view: ResMut<MainView>,
     sandbox: Res<Sandbox>,
 ) {
+    let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
     for (controller_input, mut screen, in_world, mut carried) in &mut players {
         if !screen.open {
             continue;
@@ -270,9 +328,15 @@ fn choose_in_terminals(
             }
             continue;
         }
-        let Some(task) = choose_in_terminal(controller_input, &mut screen, sandbox.0) else {
+        let entries = screen.menu.current_entries(sandbox.0, &views);
+        let Some(task) = choose_in_terminal(controller_input, &mut screen, &entries) else {
             continue;
         };
+        // Moving the main view needs no ship module
+        if let Task::View(id) = task {
+            main_view.0 = id;
+            continue;
+        }
         let Some(mut stored) = screen.module.and_then(|module| modules.get_mut(module).ok()) else {
             screen.message = Some("No ship module connected.".into());
             continue;
@@ -288,6 +352,7 @@ fn choose_in_terminals(
                 0 => "The ship module's storage is full.".into(),
                 moved => format!("Moved {moved} to the ship module."),
             },
+            Task::View(_) => unreachable!("handled above"),
         });
     }
 }
@@ -306,8 +371,9 @@ fn craft<'a>(recipe: Recipe, stored: &mut RawStorage, mut holds: impl Iterator<I
 }
 
 /// Works the menu, and gives the task the player chose, if any
-fn choose_in_terminal(controller_input: &ControllerInput, screen: &mut TerminalScreen, sandbox: bool) -> Option<Task> {
-    let entries = screen.menu.entries(sandbox);
+fn choose_in_terminal(controller_input: &ControllerInput, screen: &mut TerminalScreen, entries: &[(String, Command)]) -> Option<Task> {
+    // The list can get shorter while it is shown, when a module goes
+    screen.selected = screen.selected.min(entries.len().saturating_sub(1));
     if controller_input.menu_move != IVec2::ZERO || controller_input.menu_select || controller_input.menu_back {
         screen.message = None;
     }
@@ -318,8 +384,8 @@ fn choose_in_terminal(controller_input: &ControllerInput, screen: &mut TerminalS
     }
 
     if controller_input.menu_select && !entries.is_empty() {
-        let (name, command) = entries[screen.selected];
-        match command {
+        let (name, command) = &entries[screen.selected];
+        match *command {
             Command::Open(menu) => {
                 let parent = (screen.menu, screen.selected);
                 screen.parents.push(parent);
@@ -331,6 +397,7 @@ fn choose_in_terminal(controller_input: &ControllerInput, screen: &mut TerminalS
                 screen.charging = if screen.charging == Some(charge) { None } else { Some(charge) };
             }
             Command::Do(task) => return Some(task),
+            Command::Disabled => {}
         }
     } else if controller_input.menu_back {
         match screen.parents.pop() {
@@ -395,8 +462,13 @@ fn draw_terminals(
     batteries: Query<&BatteryCharge>,
     storages: Query<&RawStorage>,
     powered: Query<(), With<Powered>>,
+    interactables: Query<(&Interactable, Option<&ChildOf>)>,
+    derelicts: Query<(), With<Derelict>>,
+    worlds: NonSend<PhysicsWorlds>,
+    main_view: Res<MainView>,
     sandbox: Res<Sandbox>,
 ) {
+    let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
     for (screen, player, carried, parts) in &players {
         let Some(tui) = parts.terminal.and_then(|terminal| terminals.get_mut(terminal).ok()) else {
             continue;
@@ -416,7 +488,7 @@ fn draw_terminals(
             }
             _ => {
                 let stored = screen.module.and_then(|module| storages.get(module).ok());
-                draw_terminal(screen, tui, player, &batteries, stored, sandbox.0);
+                draw_terminal(screen, tui, player, &batteries, stored, &screen.menu.current_entries(sandbox.0, &views));
             }
         }
     }
@@ -484,18 +556,18 @@ fn draw_terminal(
     player: &Player,
     batteries: &Query<&BatteryCharge>,
     stored: Option<&RawStorage>,
-    sandbox: bool,
+    entries: &[(String, Command)],
 ) {
-    let entries = screen.menu.entries(sandbox);
     let lines: Vec<Line> = entries.iter().enumerate()
         .map(|(index, (name, command))| {
             let charging = matches!(command, Command::Charge(charge) if screen.charging == Some(*charge));
             let name = if charging { format!("{name} (charging)") } else { name.to_string() };
-            if index == screen.selected {
+            let line = if index == screen.selected {
                 Line::from(format!("> {name}")).reversed()
             } else {
                 Line::from(format!("  {name}"))
-            }
+            };
+            if matches!(command, Command::Disabled) { line.dark_gray() } else { line }
         })
         .collect();
     let on_board = screen.battery.and_then(|battery| batteries.get(battery).ok());
@@ -507,7 +579,11 @@ fn draw_terminal(
     let message = screen.message.clone();
 
     tui.draw(|frame| {
-        let title = if screen.menu == Menu::Craft { "Craft" } else { "Terminal" };
+        let title = match screen.menu {
+            Menu::Craft => "Craft",
+            Menu::Camera => "Camera",
+            _ => "Terminal",
+        };
         let menu = Paragraph::new(lines).block(Block::bordered().title(title));
         // The menu, what goes with it under that, and how the last task went at the bottom
         let [menu_area, details_area, message_area] = Layout::vertical([
