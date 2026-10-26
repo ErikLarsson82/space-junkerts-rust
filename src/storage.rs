@@ -1,11 +1,13 @@
 //! Raw materials are stored as counts, so astronauts and ship modules can carry the large amounts of them that
-//! things are built from. The box collects them, see tools.rs.
+//! things are built from. The handheld claw collects them, see tools.rs.
 
 use bevy::prelude::*;
 
 use crate::physics::RawMaterial;
 
 pub(crate) const ASTRONAUT_CAPACITY: u32 = 6;
+/// How much more an astronaut can carry with each upgrade, see crafting.rs
+pub(crate) const ASTRONAUT_CAPACITY_PER_UPGRADE: u32 = 4;
 pub(crate) const CARGO_MODULE_CAPACITY: u32 = 30;
 
 /// How much of each raw material something carries. Every unit takes up the same room, and together they have to
@@ -32,6 +34,10 @@ impl RawStorage {
 
     pub(crate) fn capacity(&self) -> u32 {
         self.capacity
+    }
+
+    pub(crate) fn grow(&mut self, by: u32) {
+        self.capacity += by;
     }
 
     pub(crate) fn is_full(&self) -> bool {

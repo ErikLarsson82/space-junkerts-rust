@@ -18,7 +18,7 @@ const CHOMP_SPRITE: &str = "4x/claw-module-chomp.png";
 const IDLE_SPRITE: &str = "4x/claw-module.png";
 const CHOMP_SECONDS: f32 = 0.15;
 // What a chomped asteroid-a leaves behind, with the chance of each. Far more than the drill gets out of it.
-const CLAW_YIELD: [(RawMaterial, f32); 2] = [(RawMaterial::Metal, 0.8), (RawMaterial::Ice, 0.2)];
+pub(crate) const CLAW_YIELD: [(RawMaterial, f32); 2] = [(RawMaterial::Metal, 0.8), (RawMaterial::Ice, 0.2)];
 
 #[derive(Component, Default)]
 #[require(UsesPower)]

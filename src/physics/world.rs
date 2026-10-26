@@ -152,12 +152,22 @@ pub(crate) struct Link {
     local_b: B2vec2,
     /// Seconds a tether has been pulled harder than it holds, less the time since. See strain_tethers.
     pub(crate) strain: f32,
+    /// How a weld is turned, relative to body a, in radians
+    angle_a: f32,
+    /// The sprite that shows a weld, see welder.rs
+    pub(crate) mark: Option<Entity>,
 }
 
 impl Link {
     /// Where it is attached to each body, in world meters
     pub(crate) fn ends(&self) -> (B2vec2, B2vec2) {
         (self.a.borrow().get_world_point(self.local_a), self.b.borrow().get_world_point(self.local_b))
+    }
+
+    /// Where a weld's sprite goes: where it is attached to body a, in world meters, and how it is turned
+    pub(crate) fn mark_place(&self) -> (B2vec2, f32) {
+        let a = self.a.borrow();
+        (a.get_world_point(self.local_a), a.get_angle() + self.angle_a)
     }
 
     /// How hard the joint pulled the bodies together in the last step, in newtons. `inv_dt` is 1 / the step.
@@ -321,6 +331,11 @@ impl PhysicsWorld {
 
     /// A solid body other than the ones in `except` that is within `radius` of a point, all in meters
     pub(crate) fn body_near(&self, point: B2vec2, radius: f32, except: &[&BodyPtr<UserData>]) -> Option<BodyPtr<UserData>> {
+        self.bodies_near(point, radius, except).into_iter().next()
+    }
+
+    /// Every solid body other than the ones in `except` that is within `radius` of a point, all in meters
+    pub(crate) fn bodies_near(&self, point: B2vec2, radius: f32, except: &[&BodyPtr<UserData>]) -> Vec<BodyPtr<UserData>> {
         // Points on two rings round the point, and the point itself
         let samples: Vec<B2vec2> = std::iter::once(point)
             .chain((0..16).map(|i| {
@@ -332,17 +347,16 @@ impl PhysicsWorld {
             lower_bound: point - B2vec2::new(radius, radius),
             upper_bound: point + B2vec2::new(radius, radius),
         };
-        let mut found = None;
+        let mut found: Vec<BodyPtr<UserData>> = Vec::new();
         let callback = |fixture: FixturePtr<UserData>| {
             let fixture = fixture.borrow();
             let body = fixture.get_body();
-            if fixture.is_sensor() || except.iter().any(|except| Rc::ptr_eq(except, &body)) {
-                return true;
-            }
-            if samples.iter().any(|sample| fixture.test_point(*sample)) {
-                found = Some(body);
-                // Stops the query
-                return false;
+            let skipped = fixture.is_sensor()
+                || except.iter().any(|except| Rc::ptr_eq(except, &body))
+                // A body with several fixtures there is only found once
+                || found.iter().any(|found| Rc::ptr_eq(found, &body));
+            if !skipped && samples.iter().any(|sample| fixture.test_point(*sample)) {
+                found.push(body);
             }
             true
         };
@@ -354,13 +368,15 @@ impl PhysicsWorld {
         self.links.iter().any(|link| link.kind == LinkKind::Weld && link.joins(a, b))
     }
 
-    /// Joins two bodies rigidly the way they are now, at a point in world meters. Must not be called during a step.
-    pub(crate) fn weld(&mut self, a: BodyPtr<UserData>, b: BodyPtr<UserData>, at: B2vec2) {
+    /// Joins two bodies rigidly the way they are now, at a point in world meters. `angle` is how the weld is turned,
+    /// and `mark` the sprite that shows it, which follows it about. Must not be called during a step.
+    pub(crate) fn weld(&mut self, a: BodyPtr<UserData>, b: BodyPtr<UserData>, at: B2vec2, angle: f32, mark: Option<Entity>) {
         let mut joint_def = B2weldJointDef::default();
         joint_def.initialize(a.clone(), b.clone(), at);
         let joint = self.world.borrow_mut().create_joint(&B2JointDefEnum::WeldJoint(joint_def));
         let (local_a, local_b) = (a.borrow().get_local_point(at), b.borrow().get_local_point(at));
-        self.links.push(Link { kind: LinkKind::Weld, joint, a, b, local_a, local_b, strain: 0. });
+        let angle_a = angle - a.borrow().get_angle();
+        self.links.push(Link { kind: LinkKind::Weld, joint, a, b, local_a, local_b, strain: 0., angle_a, mark });
     }
 
     /// Ties two bodies together with a rope of `length` meters, from a point in world meters on each.
@@ -378,7 +394,7 @@ impl PhysicsWorld {
         joint_def.base.collide_connected = true;
         let joint = self.world.borrow_mut().create_joint(&B2JointDefEnum::DistanceJoint(joint_def));
         let (local_a, local_b) = (a.borrow().get_local_point(at_a), b.borrow().get_local_point(at_b));
-        self.links.push(Link { kind: LinkKind::Tether, joint, a, b, local_a, local_b, strain: 0. });
+        self.links.push(Link { kind: LinkKind::Tether, joint, a, b, local_a, local_b, strain: 0., angle_a: 0., mark: None });
     }
 
     /// The entities tied to `entity` by tethers, directly or through others in between. Not `entity` itself.

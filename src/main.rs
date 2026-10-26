@@ -13,6 +13,7 @@ mod power;
 mod storage;
 mod terminal;
 mod tools;
+mod welder;
 
 /// What a player's controller asks for in this frame. Filled in by read_gamepad.
 #[derive(Component, Default)]
@@ -26,6 +27,9 @@ struct ControllerInput {
     use_held: bool,
     /// True for the one frame Right trigger was pressed
     use_pressed: bool,
+    /// 1 while Left bumper is held, -1 while Right bumper is held: which way to turn what is being placed, such
+    /// as the weld piece, counterclockwise first. Right bumper also interacts, except while welding.
+    turn: f32,
     /// True for the one frame North (Y / triangle) was pressed
     switch_equipment: bool,
     /// True for the one frame South (A / cross) was pressed, outside the terminal. A debug tool.
@@ -93,6 +97,7 @@ fn main() {
                 claw::ClawPlugin,
                 power::PowerPlugin,
                 derelict::DerelictPlugin,
+                welder::WelderPlugin,
             )
         )
         .add_systems(Startup, spawn_hud)
@@ -152,6 +157,7 @@ fn read_gamepad(gamepad: &Gamepad, menu_open: bool, zoom_enabled: bool) -> Contr
     }
 
     input.interact = gamepad.just_pressed(GamepadButton::RightTrigger);
+    input.turn = gamepad.pressed(GamepadButton::LeftTrigger) as i32 as f32 - gamepad.pressed(GamepadButton::RightTrigger) as i32 as f32;
     input.use_held = gamepad.pressed(GamepadButton::RightTrigger2);
     input.use_pressed = gamepad.just_pressed(GamepadButton::RightTrigger2);
     input.switch_equipment = gamepad.just_pressed(GamepadButton::North);

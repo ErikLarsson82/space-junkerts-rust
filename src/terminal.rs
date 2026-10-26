@@ -18,14 +18,14 @@ use ratatui::{
 use crate::{
     ControllerInput, Sandbox,
     camera::{MainView, view_names, view_options},
-    crafting::Recipe,
+    crafting::{Recipe, Upgrade, Upgrades, can_afford, pay},
     derelict::Derelict,
     interact::{BatteryCharge, Interactable, ON_BOARD_CAPACITY},
     inventory::{CargoInventory, equipment_name},
     physics::{InWorld, PhysicsWorlds, RawMaterial, WorldId},
     player::{PERSONAL_CAPACITY, Player, PlayerParts},
     power::Powered,
-    storage::RawStorage,
+    storage::{ASTRONAUT_CAPACITY_PER_UPGRADE, RawStorage},
 };
 
 // Height of a character on the screen, in pixels
@@ -51,6 +51,8 @@ enum Menu {
     PowerOff,
     /// The worlds the main view can show, see camera.rs
     Camera,
+    /// Upgrades for the player using the terminal, paid for with what the ship module stores
+    Upgrade,
 }
 
 /// Which battery is being charged, from the other one
@@ -86,6 +88,8 @@ enum Task {
     MoveToModule,
     /// Shows this world in the main view
     View(WorldId),
+    /// Upgrades the player using the terminal, with what the module stores
+    Upgrade(Upgrade),
 }
 
 /// What the Camera menu lists: the worlds the main view can show, with a name each and whether the module it is the
@@ -138,6 +142,7 @@ impl Menu {
                 ("Open folder", Command::Open(Menu::Folder)),
                 ("Log 4", Command::Log),
                 ("Craft", Command::Open(Menu::Craft)),
+                ("Upgrade", Command::Open(Menu::Upgrade)),
                 ("Camera", Command::Open(Menu::Camera)),
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
                 ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
@@ -145,10 +150,17 @@ impl Menu {
             ],
             Menu::Root => &[
                 ("Craft", Command::Open(Menu::Craft)),
+                ("Upgrade", Command::Open(Menu::Upgrade)),
                 ("Camera", Command::Open(Menu::Camera)),
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
                 ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
                 ("Move materials to ship module", Command::Do(Task::MoveToModule)),
+            ],
+            Menu::Upgrade => &[
+                ("Additional equipment slot", Command::Do(Task::Upgrade(Upgrade::EquipmentSlot))),
+                ("Handheld drill", Command::Do(Task::Upgrade(Upgrade::Drill))),
+                ("Handheld claw", Command::Do(Task::Upgrade(Upgrade::Claw))),
+                ("Raw material storage", Command::Do(Task::Upgrade(Upgrade::Storage))),
             ],
             Menu::Craft => &[
                 ("Tether", Command::Do(Task::Craft(Recipe::Tether))),
@@ -156,7 +168,7 @@ impl Menu {
                 ("Handheld drill", Command::Do(Task::Craft(Recipe::Drill))),
                 ("EMP", Command::Do(Task::Craft(Recipe::Emp))),
                 ("Battery", Command::Do(Task::Craft(Recipe::Battery))),
-                ("Box", Command::Do(Task::Craft(Recipe::Box))),
+                ("Handheld claw", Command::Do(Task::Craft(Recipe::Claw))),
                 ("Cargo module schematic", Command::Do(Task::Craft(Recipe::CargoModuleSchematic))),
             ],
             Menu::Folder => &[
@@ -306,7 +318,7 @@ fn stretch_terminal(mut images: Query<&mut ImageNode, (With<TerminalUi>, Added<I
 /// D-pad up and down move through the menu, South (A / cross) chooses, and East (B / circle) goes back.
 /// Back from the root menu closes the terminal.
 fn choose_in_terminals(
-    mut players: Query<(&ControllerInput, &mut TerminalScreen, &InWorld, &mut RawStorage)>,
+    mut players: Query<(&ControllerInput, &mut TerminalScreen, &InWorld, &mut RawStorage, &mut Player, &mut Upgrades)>,
     mut modules: Query<&mut RawStorage, Without<TerminalScreen>>,
     mut cargo_holds: Query<(&InWorld, &mut CargoInventory)>,
     powered: Query<(), With<Powered>>,
@@ -317,7 +329,7 @@ fn choose_in_terminals(
     sandbox: Res<Sandbox>,
 ) {
     let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
-    for (controller_input, mut screen, in_world, mut carried) in &mut players {
+    for (controller_input, mut screen, in_world, mut carried, mut player, mut upgrades) in &mut players {
         if !screen.open {
             continue;
         }
@@ -352,6 +364,9 @@ fn choose_in_terminals(
                 0 => "The ship module's storage is full.".into(),
                 moved => format!("Moved {moved} to the ship module."),
             },
+            Task::Upgrade(upgrade) => {
+                apply_upgrade(upgrade, &mut stored, &mut player, &mut upgrades, &mut carried, sandbox.0)
+            }
             Task::View(_) => unreachable!("handled above"),
         });
     }
@@ -368,6 +383,42 @@ fn craft<'a>(recipe: Recipe, stored: &mut RawStorage, mut holds: impl Iterator<I
     }
     recipe.pay(stored);
     format!("{name} is in the cargo hold.")
+}
+
+/// Gives `player` the upgrade, paid for from what `stored` has. Gives how it went.
+/// Gives `player` the next level of the upgrade, paid for from what `stored` has, or for free in sandbox mode.
+/// Gives how it went.
+fn apply_upgrade(
+    upgrade: Upgrade,
+    stored: &mut RawStorage,
+    player: &mut Player,
+    upgrades: &mut Upgrades,
+    carried: &mut RawStorage,
+    sandbox: bool,
+) -> String {
+    let level = upgrades.level(upgrade);
+    if level >= upgrade.max_level() {
+        return format!("{} is fully upgraded.", upgrade.name());
+    }
+    if !sandbox {
+        let cost = upgrade.cost(level + 1);
+        if !can_afford(&cost, stored) {
+            return format!("Not enough materials for {}.", upgrade.name());
+        }
+        pay(&cost, stored);
+    }
+    upgrades.raise(upgrade);
+    match upgrade {
+        Upgrade::EquipmentSlot => {
+            player.equipment_slots += 1;
+            format!("You can carry {} pieces of equipment now.", player.equipment_slots)
+        }
+        Upgrade::Storage => {
+            carried.grow(ASTRONAUT_CAPACITY_PER_UPGRADE);
+            format!("You can carry {} raw materials now.", carried.capacity())
+        }
+        Upgrade::Drill | Upgrade::Claw => format!("{} is at level {} of {} now.", upgrade.name(), level + 1, upgrade.max_level()),
+    }
 }
 
 /// Works the menu, and gives the task the player chose, if any
@@ -457,7 +508,7 @@ fn charge_batteries(
 }
 
 fn draw_terminals(
-    players: Query<(&TerminalScreen, &Player, &RawStorage, &PlayerParts)>,
+    players: Query<(&TerminalScreen, &Player, &RawStorage, &PlayerParts, &Upgrades)>,
     mut terminals: Query<&mut Tui, With<TerminalUi>>,
     batteries: Query<&BatteryCharge>,
     storages: Query<&RawStorage>,
@@ -469,7 +520,7 @@ fn draw_terminals(
     sandbox: Res<Sandbox>,
 ) {
     let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
-    for (screen, player, carried, parts) in &players {
+    for (screen, player, carried, parts, upgrades) in &players {
         let Some(tui) = parts.terminal.and_then(|terminal| terminals.get_mut(terminal).ok()) else {
             continue;
         };
@@ -488,7 +539,8 @@ fn draw_terminals(
             }
             _ => {
                 let stored = screen.module.and_then(|module| storages.get(module).ok());
-                draw_terminal(screen, tui, player, &batteries, stored, &screen.menu.current_entries(sandbox.0, &views));
+                let entries = screen.menu.current_entries(sandbox.0, &views);
+                draw_terminal(screen, tui, player, &batteries, stored, upgrades, &entries, sandbox.0);
             }
         }
     }
@@ -556,7 +608,9 @@ fn draw_terminal(
     player: &Player,
     batteries: &Query<&BatteryCharge>,
     stored: Option<&RawStorage>,
+    upgrades: &Upgrades,
     entries: &[(String, Command)],
+    sandbox: bool,
 ) {
     let lines: Vec<Line> = entries.iter().enumerate()
         .map(|(index, (name, command))| {
@@ -571,9 +625,19 @@ fn draw_terminal(
         })
         .collect();
     let on_board = screen.battery.and_then(|battery| batteries.get(battery).ok());
-    // What the selected recipe takes
+    // What the selected recipe or upgrade takes
     let needs = match entries.get(screen.selected) {
-        Some((_, Command::Do(Task::Craft(recipe)))) => Some(recipe_needs(*recipe, stored)),
+        Some((_, Command::Do(Task::Craft(recipe)))) => Some(needs("Needs", recipe.cost(), stored)),
+        Some((_, Command::Do(Task::Upgrade(upgrade)))) => {
+            let (level, max) = (upgrades.level(*upgrade), upgrade.max_level());
+            Some(if level >= max {
+                Paragraph::new("Fully upgraded").block(Block::bordered().title(format!("Level {level} of {max}")))
+            } else {
+                // Shown in sandbox mode too, so the costs can be tried out, but nothing is paid there
+                let free = if sandbox { ", free in sandbox" } else { "" };
+                needs(&format!("Level {} of {max} needs{free}", level + 1), &upgrade.cost(level + 1), stored)
+            })
+        }
         _ => None,
     };
     let message = screen.message.clone();
@@ -582,6 +646,7 @@ fn draw_terminal(
         let title = match screen.menu {
             Menu::Craft => "Craft",
             Menu::Camera => "Camera",
+            Menu::Upgrade => "Upgrade",
             _ => "Terminal",
         };
         let menu = Paragraph::new(lines).block(Block::bordered().title(title));
@@ -610,16 +675,16 @@ fn draw_terminal(
     });
 }
 
-/// A line for each raw material a recipe takes, with how many the ship module has. Red where it has too few.
-fn recipe_needs(recipe: Recipe, stored: Option<&RawStorage>) -> Paragraph<'static> {
-    let lines: Vec<Line> = recipe.cost().iter()
+/// A line for each raw material something costs, with how many the ship module has. Red where it has too few.
+fn needs(title: &str, cost: &[(RawMaterial, u32)], stored: Option<&RawStorage>) -> Paragraph<'static> {
+    let lines: Vec<Line> = cost.iter()
         .map(|&(material, amount)| {
             let have = stored.map_or(0, |stored| stored.count(material));
             let line = Line::from(format!("{:<20}{amount:>3}  (have {have})", material_name(material)));
             if have >= amount { line } else { line.red() }
         })
         .collect();
-    Paragraph::new(lines).block(Block::bordered().title("Needs"))
+    Paragraph::new(lines).block(Block::bordered().title(title.to_string()))
 }
 
 fn battery_gauge(title: &str, charge: u32, capacity: u32) -> Gauge<'_> {

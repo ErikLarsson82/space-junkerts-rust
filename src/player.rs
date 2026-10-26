@@ -8,8 +8,9 @@ use crate::{
     physics::{self, InWorld, PhysicsWorlds, to_b2},
     terminal::TerminalScreen,
     inventory::InventoryScreen,
+    crafting::Upgrades,
     storage::{ASTRONAUT_CAPACITY, RawStorage},
-    tools::{DrillProgress, ToolEffects, WeldProgress},
+    tools::{DrillProgress, ToolEffects},
 };
 
 pub(crate) const ASTRONAUT_PATH: &str = "assets/astronaut.json";
@@ -33,6 +34,8 @@ const PLAYER_TURN_GAIN: f32 = 4.;
 
 // How long each frame of an animation is shown
 const FRAME_SECONDS: f32 = 0.1;
+// How long the handheld claw is shown open and closed by turns while it is in use
+const CLAW_TOGGLE_SECONDS: f32 = 0.15;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Equipment {
@@ -45,18 +48,40 @@ pub(crate) enum Equipment {
     Welder,
     /// Ties two bodies together with a rope, see tools.rs
     Tether,
-    /// Pulls raw materials in and stores them, see tools.rs
-    Box,
+    /// Chomps asteroid-a and takes in raw materials right in front of the astronaut, see tools.rs
+    Claw,
 }
+
+impl Equipment {
+    /// Every piece of equipment, in the order North switches through them in sandbox mode
+    pub(crate) const ALL: [Equipment; 7] = [
+        Equipment::Drill,
+        Equipment::Emp,
+        Equipment::Battery,
+        Equipment::Schematic,
+        Equipment::Welder,
+        Equipment::Tether,
+        Equipment::Claw,
+    ];
+}
+
+/// How many pieces of equipment a player can carry at the start. Empty hands are always there on top.
+pub(crate) const STARTING_EQUIPMENT_SLOTS: usize = 1;
 
 /// Its sprite is chosen by animate_player. Everything else a player needs comes along with it.
 #[derive(Component)]
-#[require(Sprite, ControllerInput, Focus, TerminalScreen, InventoryScreen, ToolEffects, DrillProgress, WeldProgress,
+#[require(Sprite, ControllerInput, Focus, TerminalScreen, InventoryScreen, ToolEffects, DrillProgress, Upgrades,
     RawStorage = RawStorage::new(ASTRONAUT_CAPACITY))]
 pub(crate) struct Player {
     /// 0 to MAX_PLAYERS - 1, in the order the players joined. Picks its minimap slot.
     pub(crate) number: usize,
+    /// One of `carried`, or nothing
     pub(crate) in_hands: Option<Equipment>,
+    /// The equipment the player carries, at most `equipment_slots` of it. North switches through it, see
+    /// switch_equipment.
+    carried: Vec<Equipment>,
+    /// How much equipment the player can carry. A terminal upgrades it, see terminal.rs.
+    pub(crate) equipment_slots: usize,
     /// What is in its hands is being used, see use_tool
     pub(crate) active: bool,
     pub(crate) power: u8,
@@ -65,9 +90,51 @@ pub(crate) struct Player {
 }
 
 impl Player {
-    fn new(number: usize) -> Self {
-        // Equipment is picked up from the cargo spots, see inventory.rs
-        Self { number, in_hands: None, active: false, power: 0, frame_seconds: 0. }
+    /// Equipment is picked up from the cargo spots, see inventory.rs. In sandbox mode North switches through every
+    /// piece of it anyway, see switch_equipment, and the battery starts full.
+    fn new(number: usize, sandbox: bool) -> Self {
+        let power = if sandbox { PERSONAL_CAPACITY } else { 0 };
+        Self {
+            number,
+            in_hands: None,
+            carried: Vec::new(),
+            equipment_slots: STARTING_EQUIPMENT_SLOTS,
+            active: false,
+            power,
+            frame_seconds: 0.,
+        }
+    }
+
+    /// Picks up a piece of equipment into the hands, if there is a slot free for it
+    pub(crate) fn pick_up(&mut self, equipment: Equipment) -> bool {
+        if self.carried.len() >= self.equipment_slots {
+            return false;
+        }
+        self.carried.push(equipment);
+        self.hold(Some(equipment));
+        true
+    }
+
+    /// Puts down what is in the hands, or uses it up, and gives what it was
+    pub(crate) fn put_down(&mut self) -> Option<Equipment> {
+        let equipment = self.in_hands?;
+        if let Some(index) = self.carried.iter().position(|carried| *carried == equipment) {
+            self.carried.remove(index);
+        }
+        self.hold(None);
+        Some(equipment)
+    }
+
+    /// Puts down what is in the hands and picks up `equipment` in its place, and gives what it put down
+    pub(crate) fn swap(&mut self, equipment: Equipment) -> Option<Equipment> {
+        let put_down = self.put_down()?;
+        self.pick_up(equipment);
+        Some(put_down)
+    }
+
+    fn hold(&mut self, equipment: Option<Equipment>) {
+        self.in_hands = equipment;
+        self.active = false;
     }
 }
 
@@ -95,10 +162,12 @@ enum Pose {
     Schematic,
     Welder,
     Tether,
-    Box,
+    Claw,
+    /// Shown by turns with Claw while the claw is in use, see animate_players
+    Clawing,
 }
 
-const POSES: usize = 12;
+const POSES: usize = 13;
 
 /// The image of each pose, in the order of Pose
 const POSE_FILES: [&str; POSES] = [
@@ -113,7 +182,8 @@ const POSE_FILES: [&str; POSES] = [
     "4x/astronaut-schematic.png",
     "4x/astronaut-welder.png",
     "4x/astronaut-tether.png",
-    "4x/astronaut-box.png",
+    "4x/astronaut-claw.png",
+    "4x/astronaut-claw-clawing.png",
 ];
 
 const fn rgb(hex: u32) -> [u8; 3] {
@@ -211,10 +281,7 @@ fn add_player(
     sandbox: bool,
     controller: Option<Entity>,
 ) {
-    let mut new_player = Player::new(number);
-    if sandbox {
-        new_player.power = PERSONAL_CAPACITY;
-    }
+    let new_player = Player::new(number, sandbox);
     let Some(player) = physics::spawn_player(commands, asset_server, worlds, number, new_player) else {
         return;
     };
@@ -313,24 +380,21 @@ fn drive_players(
     }
 }
 
-/// In sandbox mode, North (Y / triangle) switches to the next thing to have in the hands. Otherwise equipment is
-/// picked up from the cargo spots.
-fn switch_equipment(mut players: Query<(&mut Player, &ControllerInput)>) {
+/// North (Y / triangle) switches to the next piece of equipment the player carries, and after the last one to empty
+/// hands. In sandbox mode it switches through every piece of equipment.
+fn switch_equipment(mut players: Query<(&mut Player, &ControllerInput)>, sandbox: Res<Sandbox>) {
     for (mut player, controller_input) in &mut players {
         if !controller_input.switch_equipment {
             continue;
         }
-        player.in_hands = match player.in_hands {
-            None => Some(Equipment::Drill),
-            Some(Equipment::Drill) => Some(Equipment::Emp),
-            Some(Equipment::Emp) => Some(Equipment::Battery),
-            Some(Equipment::Battery) => Some(Equipment::Schematic),
-            Some(Equipment::Schematic) => Some(Equipment::Welder),
-            Some(Equipment::Welder) => Some(Equipment::Tether),
-            Some(Equipment::Tether) => Some(Equipment::Box),
-            Some(Equipment::Box) => None,
+        let choices = if sandbox.0 { Equipment::ALL.to_vec() } else { player.carried.clone() };
+        let next = match player.in_hands.and_then(|held| choices.iter().position(|choice| *choice == held)) {
+            Some(index) => choices.get(index + 1).copied(),
+            None => choices.first().copied(),
         };
-        player.active = false;
+        // Empty hands come round after the last one
+        let next = if player.in_hands.is_some() && next.is_none() { None } else { next };
+        player.hold(next);
     }
 }
 
@@ -355,9 +419,13 @@ fn animate_players(time: Res<Time>, sprites: Res<PlayerSprites>, mut players: Qu
             }
         }
 
+        // The claw in use goes back and forth between its two images
+        let clawing = player.in_hands == Some(Equipment::Claw) && player.active;
+        let claw_closed = (time.elapsed_secs() / CLAW_TOGGLE_SECONDS) as u32 % 2 == 1;
+
         // True when the player is spawned and whenever it was changed, also by the lines above.
         // The frame time above changes it every frame while animating, so the sprite is only swapped when it differs.
-        if player.is_changed() {
+        if player.is_changed() || clawing {
             let pose = match (player.in_hands, player.active) {
                 (None, false) => Pose::Idle,
                 (None, true) => Pose::Grabbing,
@@ -366,7 +434,8 @@ fn animate_players(time: Res<Time>, sprites: Res<PlayerSprites>, mut players: Qu
                 (Some(Equipment::Schematic), _) => Pose::Schematic,
                 (Some(Equipment::Welder), _) => Pose::Welder,
                 (Some(Equipment::Tether), _) => Pose::Tether,
-                (Some(Equipment::Box), _) => Pose::Box,
+                (Some(Equipment::Claw), true) if claw_closed => Pose::Clawing,
+                (Some(Equipment::Claw), _) => Pose::Claw,
                 (Some(Equipment::Drill), false) => Pose::Drill,
                 (Some(Equipment::Emp), false) => Pose::Emp,
                 (Some(Equipment::Drill), true) => Pose::DrillActive,
@@ -398,7 +467,7 @@ impl Plugin for PlayerPlugin {
                 join_players.before(physics::sync_bodies),
                 spawn_all_players.before(physics::sync_bodies).run_if(resource_equals(AllPlayers(true))),
                 recolor_player_sprites,
-                switch_equipment.run_if(resource_equals(Sandbox(true))),
+                switch_equipment,
                 animate_players.after(switch_equipment),
             ));
     }

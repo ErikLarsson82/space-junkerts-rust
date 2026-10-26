@@ -97,7 +97,7 @@ struct ItemSprites {
     schematic: Handle<Image>,
     welder: Handle<Image>,
     tether: Handle<Image>,
-    material_box: Handle<Image>,
+    claw: Handle<Image>,
     emp: Handle<Image>,
     battery: Handle<Image>,
     electronic_circuit: Handle<Image>,
@@ -112,7 +112,7 @@ impl ItemSprites {
             Item::Equipment(Equipment::Schematic) => &self.schematic,
             Item::Equipment(Equipment::Welder) => &self.welder,
             Item::Equipment(Equipment::Tether) => &self.tether,
-            Item::Equipment(Equipment::Box) => &self.material_box,
+            Item::Equipment(Equipment::Claw) => &self.claw,
             Item::Equipment(Equipment::Emp) => &self.emp,
             Item::Equipment(Equipment::Battery) => &self.battery,
             Item::ElectronicCircuit => &self.electronic_circuit,
@@ -138,7 +138,7 @@ pub(crate) fn equipment_name(equipment: Equipment) -> &'static str {
         Equipment::Battery => "Battery",
         Equipment::Welder => "Welder",
         Equipment::Tether => "Tether",
-        Equipment::Box => "Box",
+        Equipment::Claw => "Handheld claw",
     }
 }
 
@@ -148,7 +148,7 @@ fn load_item_sprites(mut commands: Commands, asset_server: Res<AssetServer>) {
         schematic: asset_server.load("4x/inventory/schematic-cargo-module.png"),
         welder: asset_server.load("4x/inventory/handheld-welder.png"),
         tether: asset_server.load("4x/inventory/handheld-tether.png"),
-        material_box: asset_server.load("4x/inventory/handheld-box.png"),
+        claw: asset_server.load("4x/inventory/handheld-claw.png"),
         emp: asset_server.load("4x/inventory/handheld-emp.png"),
         battery: asset_server.load("4x/inventory/handheld-battery.png"),
         electronic_circuit: asset_server.load("4x/inventory/electronic-circuit.png"),
@@ -156,7 +156,7 @@ fn load_item_sprites(mut commands: Commands, asset_server: Res<AssetServer>) {
     });
 }
 
-/// The starting cargo module has two drills and two boxes in one of its cargo spots, and the derelict cargo module
+/// The starting cargo module has two drills and two handheld claws in one of its cargo spots, and the derelict cargo module
 /// has four electronic circuits.
 /// In sandbox mode the starting cargo module has the equipment in one, and an electronic circuit and an asteroid chunk
 /// in the next.
@@ -201,8 +201,8 @@ fn stock_starting_cargo(
         return;
     };
     if !sandbox.0 {
-        let (drill, cargo_box) = (Item::Equipment(Equipment::Drill), Item::Equipment(Equipment::Box));
-        for (slot, item) in equipment.0.iter_mut().zip([drill, drill, cargo_box, cargo_box]) {
+        let (drill, claw) = (Item::Equipment(Equipment::Drill), Item::Equipment(Equipment::Claw));
+        for (slot, item) in equipment.0.iter_mut().zip([drill, drill, claw, claw]) {
             *slot = Some(item);
         }
         return;
@@ -211,8 +211,8 @@ fn stock_starting_cargo(
     equipment.0[1] = Some(Item::Equipment(Equipment::Schematic));
     equipment.0[2] = Some(Item::Equipment(Equipment::Welder));
     equipment.0[3] = Some(Item::Equipment(Equipment::Tether));
-    equipment.0[4] = Some(Item::Equipment(Equipment::Box));
-    equipment.0[5] = Some(Item::Equipment(Equipment::Box));
+    equipment.0[4] = Some(Item::Equipment(Equipment::Claw));
+    equipment.0[5] = Some(Item::Equipment(Equipment::Claw));
 
     // In the same cargo spot if there is only one
     let mut materials = cargos.next().unwrap_or(equipment);
@@ -294,8 +294,9 @@ fn add_inventory_uis(
     }
 }
 
-/// The D-pad moves the selection, wrapping round at the edges of the grid. South (A / cross) swaps what is in
-/// the player's hands with what is in the selected slot, and East (B / circle) closes the inventory.
+/// The D-pad moves the selection, wrapping round at the edges of the grid. South (A / cross) picks up the equipment
+/// in the selected slot, or puts down what is in the player's hands in an empty slot, and East (B / circle) closes
+/// the inventory.
 fn use_inventories(
     mut players: Query<(&ControllerInput, &mut InventoryScreen, &mut Player, &mut RawStorage)>,
     mut cargos: Query<&mut CargoInventory>,
@@ -316,26 +317,30 @@ fn use_inventories(
         }
 
         let slot = &mut inventory.0[screen.selected];
-        // With the box in the hands, an electronic circuit goes into what the player carries, if there is room.
+        // With the claw in the hands, an electronic circuit goes into what the player carries, if there is room.
         // The panel stays open, so the player can take the next one.
-        let boxable = *slot == Some(Item::ElectronicCircuit) && player.in_hands == Some(Equipment::Box);
+        let clawable = *slot == Some(Item::ElectronicCircuit) && player.in_hands == Some(Equipment::Claw);
         // Only equipment can be held, other items stay where they are
         let holdable = matches!(slot, None | Some(Item::Equipment(_)));
-        if controller_input.menu_select && boxable {
+        if controller_input.menu_select && clawable {
             if carried.add(RawMaterial::ElectronicCircuit) {
                 *slot = None;
             }
         } else if controller_input.menu_select && holdable {
-            let taken = slot.and_then(|item| match item {
-                Item::Equipment(equipment) => Some(equipment),
-                Item::ElectronicCircuit | Item::AsteroidChunk => None,
-            });
-            *slot = player.in_hands.map(Item::Equipment);
-            player.in_hands = taken;
-            player.active = false;
-            // Picking something up is what the player came for, so the panel closes. Only putting down keeps it open.
-            if taken.is_some() {
-                screen.cargo = None;
+            match *slot {
+                // Picked up into a free equipment slot, or swapped with what is in the hands when there is none.
+                // Picking something up is what the player came for, so the panel closes.
+                Some(Item::Equipment(equipment)) => {
+                    if player.pick_up(equipment) {
+                        *slot = None;
+                        screen.cargo = None;
+                    } else if let Some(put_down) = player.swap(equipment) {
+                        *slot = Some(Item::Equipment(put_down));
+                        screen.cargo = None;
+                    }
+                }
+                // Putting down keeps the panel open
+                _ => *slot = player.put_down().map(Item::Equipment),
             }
         } else if controller_input.menu_back {
             screen.cargo = None;

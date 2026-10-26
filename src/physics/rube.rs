@@ -120,6 +120,13 @@ pub(crate) fn interactables_json(json: &Value) -> impl Iterator<Item = (&Value, 
     })
 }
 
+/// The center and radius of the circle fixture of a json body whose custom string property `name` is `value`
+pub(crate) fn circle_with(json: &Value, name: &str, value: &str) -> Option<(B2vec2, f32)> {
+    let fixture = json["fixture"].as_array()?.iter().find(|fixture| json_custom_str(fixture, name) == Some(value))?;
+    let circle = fixture.get("circle")?;
+    Some((json_vec2(&circle["center"]), json_f32(&circle["radius"])))
+}
+
 /// The centers of the circle fixtures of a json body with the custom property power_indicator, relative to the body
 pub(crate) fn power_indicators_json(json: &Value) -> impl Iterator<Item = B2vec2> + '_ {
     json["fixture"].as_array().into_iter().flatten()

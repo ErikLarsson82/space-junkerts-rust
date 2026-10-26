@@ -11,6 +11,8 @@ use crate::{
         self, ASTEROID_A_PATH, Asteroid, AsteroidA, InWorld, LinkKind, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds,
         RawMaterial, UserData, WorldId, meters_to_world, spawn_prefab, to_b2, to_vec2,
     },
+    claw::CLAW_YIELD,
+    crafting::{Upgrade, Upgrades},
     player::{Equipment, Player},
     storage::RawStorage,
 };
@@ -23,6 +25,8 @@ const HANDS_REACH: Vec2 = Vec2::new(0.3, 0.);
 const DRILL_REACH: Vec2 = Vec2::new(0.45, 0.);
 // How hard the drill pushes on what it is drilling, in newtons
 const DRILL_FORCE: f32 = 2.;
+// A running drill breaks every weld this close to it, anywhere from the astronaut to DRILL_REACH, in meters
+const DRILL_WELD_RADIUS: f32 = 0.15;
 // How long the drill has to work on the big asteroid to break off an asteroid-a
 const DRILL_SECONDS_PER_CHUNK: f32 = 1.5;
 // Where a chunk breaks off, from where the drill hits: back towards the astronaut and out to one side, in meters.
@@ -37,13 +41,6 @@ const CHUNK_YIELD: [(RawMaterial, f32); 2] = [(RawMaterial::Metal, 0.5), (RawMat
 // Speed a chunk drifts off with, back and to the side, in m/s. On top of the speed of the asteroid where it broke off.
 const CHUNK_BACK_SPEED: f32 = 0.3;
 const CHUNK_SIDE_SPEED: f32 = 0.5;
-
-// The welder works on the first thing between the middle of the body and this point
-const WELDER_REACH: Vec2 = Vec2::new(0.45, 0.);
-// It welds that to another body this close to where it works, in meters
-const WELD_GAP: f32 = 0.45;
-// How long the welder has to work on the same seam to weld it
-const WELD_SECONDS: f32 = 1.;
 
 // A tether is tied to the first thing between the middle of the body and this point
 const TETHER_REACH: Vec2 = Vec2::new(0.45, 0.);
@@ -64,32 +61,26 @@ const EMP_SPEED: f32 = 3.;
 // How long the ring of the EMP takes to reach its radius
 const EMP_RING_SECONDS: f32 = 0.3;
 
-// The box pulls every raw material this close towards the astronaut, in meters
-const BOX_FIELD_RADIUS: f32 = 3.;
-// How fast it speeds them up, in m/s^2. The space drag keeps them from going much faster than this / SPACE_DRAG.
-const BOX_PULL_ACCELERATION: f32 = 4.;
-// How long each ring of the field takes to close in on the astronaut
-const BOX_FIELD_PULSE_SECONDS: f32 = 0.6;
+// The handheld claw takes what is in this circle in front of the astronaut: its middle, relative to the body,
+// which faces right, and its radius, in meters
+const CLAW_JAWS: (Vec2, f32) = (Vec2::new(0.4, 0.), 0.2);
+// Each upgrade of the claw makes its jaws this much bigger, in meters. They grow forward, away from the astronaut.
+const CLAW_JAWS_PER_UPGRADE: f32 = 0.08;
+// Each upgrade of the drill makes the time it takes this much of what it was
+const DRILL_TIME_PER_UPGRADE: f32 = 0.7;
 
 const EFFECT_COLOR: Color = Color::srgb(0.4, 0.9, 1.);
-const WELD_COLOR: Color = Color::srgb(1., 0.6, 0.2);
 const TETHER_COLOR: Color = Color::srgb(0.9, 0.9, 0.7);
 // A tether turns this color as it strains towards snapping
 const TETHER_STRAINED_COLOR: Color = Color::srgb(1., 0.15, 0.1);
-// Size of the mark a weld leaves, in bevy world units
-const WELD_MARK_RADIUS: f32 = 5.;
 
 /// What draw_tool_effects shows for a player, in bevy world units
 #[derive(Component, Default)]
 pub(crate) struct ToolEffects {
     /// Where the drill is drilling
     drill_hit: Option<Vec2>,
-    /// Where the welder is welding
-    weld_hit: Option<Vec2>,
     /// Where the EMP went off, and how many seconds ago
     blast: Option<(Vec2, f32)>,
-    /// Where the field of the box is pulling raw materials in to
-    field: Option<Vec2>,
 }
 
 /// How many times the drill has hit an asteroid-a, see drill
@@ -109,61 +100,41 @@ pub(crate) struct DrillProgress {
 #[derive(Resource, Default)]
 struct TetherSnaps(Vec<(Vec2, Vec2, f32)>);
 
-/// How long a player's welder has been working on the seam it is on, see weld
-#[derive(Component, Default)]
-pub(crate) struct WeldProgress(f32);
+/// How far a point is from the closest point on the line from `from` to `to`
+fn distance_to_segment(point: Vec2, from: Vec2, to: Vec2) -> f32 {
+    let along = to - from;
+    let part = ((point - from).dot(along) / along.length_squared()).clamp(0., 1.);
+    point.distance(from + along * part)
+}
 
 /// A point relative to a body -> the world of the body
 fn from_body(body: &BodyPtr<UserData>, point: Vec2) -> B2vec2 {
     body.borrow().get_world_point(to_b2(point))
 }
 
-/// Right trigger uses what is in the player's hands: the drill and the welder run while it is held, the EMP
-/// goes off and the tether is tied when it is pressed, and empty hands hold on to what is in front of them while
-/// it is held
+/// Right trigger uses what is in the player's hands: the drill runs while it is held, the EMP goes off and the
+/// tether is tied when it is pressed, and empty hands hold on to what is in front of them while it is held.
+/// The welder is in welder.rs.
 fn use_tools(
     mut worlds: NonSendMut<PhysicsWorlds>,
-    time: Res<Time>,
-    mut players: Query<(
-        Entity, &mut Player, &InWorld, &Transform, &ControllerInput, &mut ToolEffects, &mut WeldProgress,
-    )>,
+    mut players: Query<(Entity, &mut Player, &InWorld, &Transform, &ControllerInput, &mut ToolEffects)>,
 ) {
-    // Players are not welded to anything
-    let player_entities: Vec<Entity> = players.iter().map(|(entity, ..)| entity).collect();
-    for (entity, mut player, in_world, transform, controller_input, mut effects, mut weld_progress) in &mut players {
-        let world = worlds.get_mut(in_world.0);
-        let player_bodies: Vec<BodyPtr<UserData>> =
-            player_entities.iter().filter_map(|player| world.bodies.get(player).cloned()).collect();
-        use_tool(
-            world, entity, &mut player, in_world.0, transform, controller_input, &mut effects, &mut weld_progress,
-            &player_bodies, time.delta_secs(),
-        );
+    for (entity, mut player, in_world, transform, controller_input, mut effects) in &mut players {
+        use_tool(worlds.get_mut(in_world.0), entity, &mut player, transform, controller_input, &mut effects);
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn use_tool(
     world: &mut PhysicsWorld,
     entity: Entity,
     player: &mut Player,
-    id: WorldId,
     transform: &Transform,
     controller_input: &ControllerInput,
     effects: &mut ToolEffects,
-    weld_progress: &mut WeldProgress,
-    player_bodies: &[BodyPtr<UserData>],
-    dt: f32,
 ) {
     let Some(body) = world.bodies.get(&entity).cloned() else {
         return;
     };
-
-    effects.weld_hit = None;
-    if player.in_hands == Some(Equipment::Welder) && controller_input.use_held {
-        weld(world, entity, &body, id, player_bodies, dt, weld_progress, effects);
-    } else {
-        weld_progress.0 = 0.;
-    }
 
     if player.in_hands == Some(Equipment::Tether) && controller_input.use_pressed {
         use_tether(world, entity, &body);
@@ -187,7 +158,7 @@ fn use_tool(
         // Grabbing, see grab above
         None => controller_input.use_held,
         Some(Equipment::Battery | Equipment::Schematic | Equipment::Tether) => false,
-        Some(Equipment::Drill | Equipment::Welder | Equipment::Box) => controller_input.use_held,
+        Some(Equipment::Drill | Equipment::Welder | Equipment::Claw) => controller_input.use_held,
         // Stays active until its animation has played, see animate_player
         Some(Equipment::Emp) => {
             if controller_input.use_pressed && !player.active {
@@ -199,42 +170,6 @@ fn use_tool(
     };
     if player.active != active {
         player.active = active;
-    }
-}
-
-/// Works on where the thing in front of the player meets another body, and welds the two together once it has
-/// worked there for WELD_SECONDS.
-#[allow(clippy::too_many_arguments)]
-fn weld(
-    world: &mut PhysicsWorld,
-    entity: Entity,
-    body: &BodyPtr<UserData>,
-    id: WorldId,
-    player_bodies: &[BodyPtr<UserData>],
-    dt: f32,
-    progress: &mut WeldProgress,
-    effects: &mut ToolEffects,
-) {
-    let from = body.borrow().get_position();
-    //let is_player = |body: &BodyPtr<UserData>| player_bodies.iter().any(|player| Rc::ptr_eq(player, body));
-    // .filter(|(target, _)| !is_player(target))
-    // players can be welded LOL
-    let seam = world.ray_cast(entity, from, from_body(body, WELDER_REACH))
-        .and_then(|(target, point)| {
-            let except: Vec<&BodyPtr<UserData>> = player_bodies.iter().chain([&target]).collect();
-            let other = world.body_near(point, WELD_GAP, &except)?;
-            (!world.is_welded(&target, &other)).then_some((target, other, point))
-        });
-    let Some((target, other, point)) = seam else {
-        progress.0 = 0.;
-        return;
-    };
-
-    effects.weld_hit = Some(meters_to_world(id, to_vec2(point)));
-    progress.0 += dt;
-    if progress.0 >= WELD_SECONDS {
-        progress.0 = 0.;
-        world.weld(target, other, point);
     }
 }
 
@@ -311,95 +246,90 @@ fn emp_blast(world: &PhysicsWorld, own: &BodyPtr<UserData>) {
     }
 }
 
-/// Runs before each step, so the pull is applied once per step.
-/// While the box is in use it stores every raw material that touched the astronaut in the last step, and pulls the
-/// ones around her in. It stops once she is full.
-fn collect_raw_materials(
+/// While the handheld claw is in use, it chomps the asteroid-a in its jaws, right in front of the astronaut, and takes
+/// in the raw materials there, both into what the player carries. What doesn't fit is left where it is.
+/// Before the step, as bodies can't be destroyed during it.
+fn use_claws(
     mut commands: Commands,
+    asset_server: Res<AssetServer>,
     mut worlds: NonSendMut<PhysicsWorlds>,
-    mut players: Query<(Entity, &Player, &InWorld, &mut RawStorage, &mut ToolEffects)>,
+    mut players: Query<(Entity, &Player, &InWorld, &mut RawStorage, &Upgrades)>,
+    asteroid_as: Query<(), With<AsteroidA>>,
     materials: Query<&RawMaterial>,
 ) {
-    for (entity, player, in_world, mut storage, mut effects) in &mut players {
-        effects.field = None;
-        if player.in_hands != Some(Equipment::Box) || !player.active {
+    for (entity, player, in_world, mut storage, upgrades) in &mut players {
+        if player.in_hands != Some(Equipment::Claw) || !player.active {
             continue;
         }
-        let world = worlds.get_mut(in_world.0);
+        let world = worlds.get(in_world.0);
         let Some(body) = world.bodies.get(&entity).cloned() else {
             continue;
         };
+        let grown = CLAW_JAWS_PER_UPGRADE * upgrades.level(Upgrade::Claw) as f32;
+        let (jaws, radius) = (CLAW_JAWS.0 + Vec2::X * grown, CLAW_JAWS.1 + grown);
+        let in_jaws: Vec<Entity> = world.bodies_near(from_body(&body, jaws), radius, &[&body]).iter()
+            .filter_map(|body| body.borrow().get_user_data()?.entity)
+            .collect();
 
-        for touched in touching(&body) {
-            // Another player may have stored it already in this step
-            let Ok(&material) = materials.get(touched) else { continue };
-            if !world.bodies.contains_key(&touched) || !storage.add(material) {
-                continue;
+        for caught in in_jaws {
+            if asteroid_as.contains(caught) {
+                break_asteroid_a(&mut commands, &asset_server, &mut worlds, in_world.0, caught, &CLAW_YIELD, Some(&mut storage));
+            } else if let Ok(&material) = materials.get(caught) {
+                let world = worlds.get_mut(in_world.0);
+                // Another player may have taken it already in this step
+                if !world.bodies.contains_key(&caught) || !storage.add(material) {
+                    continue;
+                }
+                world.remove(caught);
+                commands.entity(caught).despawn();
             }
-            world.remove(touched);
-            commands.entity(touched).despawn();
-            info!("Player {} stored {material:?}, {}/{} full", player.number + 1, storage.total(), storage.capacity());
-        }
-        if storage.is_full() {
-            continue;
-        }
-
-        let center = to_vec2(body.borrow().get_world_center());
-        effects.field = Some(meters_to_world(in_world.0, center));
-        for (other, other_body) in &world.bodies {
-            if !materials.contains(*other) {
-                continue;
-            }
-            let mut other_body = other_body.borrow_mut();
-            let offset = center - to_vec2(other_body.get_world_center());
-            let distance = offset.length();
-            if distance == 0. || distance >= BOX_FIELD_RADIUS {
-                continue;
-            }
-            // Scaled by mass so light and heavy materials come in as fast
-            let force = offset / distance * other_body.get_mass() * BOX_PULL_ACCELERATION;
-            other_body.apply_force_to_center(to_b2(force), true);
         }
     }
-}
-
-/// The entities whose bodies are touching `body`, solid fixture to solid fixture
-fn touching(body: &BodyPtr<UserData>) -> Vec<Entity> {
-    let mut entities = Vec::new();
-    for edge in body.borrow().get_contact_list().iter() {
-        let edge = edge.borrow();
-        let Some(contact) = edge.contact.upgrade() else { continue };
-        let contact = contact.borrow();
-        let contact = contact.get_base();
-        let sensor = contact.get_fixture_a().borrow().is_sensor() || contact.get_fixture_b().borrow().is_sensor();
-        if !contact.is_touching() || sensor {
-            continue;
-        }
-        if let Some(entity) = edge.other.upgrade().and_then(|other| other.borrow().get_user_data()?.entity) {
-            entities.push(entity);
-        }
-    }
-    entities
 }
 
 /// Runs before each step, so the push of the drill is applied once per step.
-/// Drilling the big asteroid breaks off an asteroid-a every now and then, and drilling an asteroid-a breaks it up.
+/// Drilling the big asteroid breaks off an asteroid-a every now and then, drilling an asteroid-a breaks it up, and
+/// drilling a weld breaks it.
 #[allow(clippy::too_many_arguments)]
 fn drill(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut worlds: NonSendMut<PhysicsWorlds>,
     time: Res<Time>,
-    mut players: Query<(Entity, &Player, &InWorld, &mut ToolEffects, &mut DrillProgress)>,
+    mut players: Query<(Entity, &Player, &InWorld, &mut ToolEffects, &mut DrillProgress, &Upgrades)>,
     asteroids: Query<(), With<Asteroid>>,
     mut asteroid_as: Query<&mut DrillHits, With<AsteroidA>>,
 ) {
+    // A running drill breaks the welds it reaches
+    for (entity, player, in_world, ..) in &players {
+        if player.in_hands != Some(Equipment::Drill) || !player.active {
+            continue;
+        }
+        let world = worlds.get_mut(in_world.0);
+        let Some(body) = world.bodies.get(&entity) else {
+            continue;
+        };
+        let (from, to) = (to_vec2(body.borrow().get_position()), to_vec2(from_body(body, DRILL_REACH)));
+        let drilled: Vec<usize> = world.links.iter().enumerate()
+            .filter(|(_, link)| {
+                link.kind == LinkKind::Weld && distance_to_segment(to_vec2(link.mark_place().0), from, to) < DRILL_WELD_RADIUS
+            })
+            .map(|(index, _)| index)
+            .collect();
+        // From the back, so the indices of the ones left to break stay the same
+        for index in drilled.into_iter().rev() {
+            world.unlink(index);
+        }
+    }
+
     // The world, position and velocity of each chunk to break off, spawned once the worlds are no longer borrowed
     let mut chunks: Vec<(WorldId, Vec2, Vec2)> = Vec::new();
     // The world and entity of each asteroid-a that was hit enough to break up
     let mut broken: Vec<(WorldId, Entity)> = Vec::new();
 
-    for (entity, player, in_world, mut effects, mut progress) in &mut players {
+    for (entity, player, in_world, mut effects, mut progress, upgrades) in &mut players {
+        // How much of the usual time it takes the drill to do its work
+        let drill_time = DRILL_TIME_PER_UPGRADE.powi(upgrades.level(Upgrade::Drill) as i32);
         effects.drill_hit = None;
         let drilled = drill_once(&worlds, entity, player, in_world.0, &mut effects);
         let target_entity = drilled.as_ref().and_then(|(target, ..)| {
@@ -419,7 +349,7 @@ fn drill(
         if let Ok(mut hits) = asteroid_as.get_mut(target_entity) {
             // A hit lands as soon as the drill is on it, and the next one once the cooldown is over
             if progress.cooldown == 0. {
-                progress.cooldown = DRILL_SECOND_COOLDOWN;
+                progress.cooldown = DRILL_SECOND_COOLDOWN * drill_time;
                 hits.0 += 1;
                 if hits.0 >= HITS_TO_BREAK_CHUNK {
                     broken.push((in_world.0, target_entity));
@@ -429,8 +359,8 @@ fn drill(
         }
 
         progress.seconds += time.delta_secs();
-        if progress.seconds >= DRILL_SECONDS_PER_CHUNK {
-            progress.seconds -= DRILL_SECONDS_PER_CHUNK;
+        if progress.seconds >= DRILL_SECONDS_PER_CHUNK * drill_time {
+            progress.seconds -= DRILL_SECONDS_PER_CHUNK * drill_time;
             let side = direction.perp() * if fastrand::bool() { 1. } else { -1. };
             let position = to_vec2(point) - direction * CHUNK_BACK + side * CHUNK_SIDE;
             let velocity = to_vec2(target.borrow().get_linear_velocity_from_world_point(point))
@@ -522,8 +452,8 @@ fn drill_once(
     Some((target, point, direction))
 }
 
-/// Placeholders until there is art: sparks where the drill and the welder hit, a ring where the EMP went off,
-/// a mark on every weld and a line for every tether
+/// Placeholders until there is art: sparks where the drill hits, a ring where the EMP went off, and a line for
+/// every tether. Welds have art, see welder.rs.
 fn draw_tool_effects(
     time: Res<Time>,
     worlds: NonSend<PhysicsWorlds>,
@@ -533,17 +463,13 @@ fn draw_tool_effects(
 ) {
     for (id, world) in &worlds.worlds {
         for link in &world.links {
+            if link.kind != LinkKind::Tether {
+                continue;
+            }
             let (a, b) = link.ends();
             let (a, b) = (meters_to_world(*id, to_vec2(a)), meters_to_world(*id, to_vec2(b)));
-            match link.kind {
-                LinkKind::Weld => {
-                    gizmos.circle_2d(a, WELD_MARK_RADIUS, WELD_COLOR);
-                }
-                LinkKind::Tether => {
-                    let strain = (link.strain / TETHER_STRAIN_SECONDS).min(1.);
-                    gizmos.line_2d(a, b, TETHER_COLOR.mix(&TETHER_STRAINED_COLOR, strain));
-                }
-            }
+            let strain = (link.strain / TETHER_STRAIN_SECONDS).min(1.);
+            gizmos.line_2d(a, b, TETHER_COLOR.mix(&TETHER_STRAINED_COLOR, strain));
         }
     }
 
@@ -560,16 +486,6 @@ fn draw_tool_effects(
         if let Some(position) = effects.drill_hit {
             // A new size every frame makes it flicker
             gizmos.circle_2d(position, 4. + fastrand::f32() * 8., EFFECT_COLOR);
-        }
-        if let Some(position) = effects.weld_hit {
-            gizmos.circle_2d(position, 2. + fastrand::f32() * 6., WELD_COLOR);
-        }
-
-        if let Some(position) = effects.field {
-            // Rings that close in on the astronaut, fading in as they get there
-            let progress = (time.elapsed_secs() / BOX_FIELD_PULSE_SECONDS).fract();
-            let radius = BOX_FIELD_RADIUS * PIXELS_PER_METER * (1. - progress);
-            gizmos.circle_2d(position, radius, EFFECT_COLOR.with_alpha(progress * 0.5));
         }
 
         if let Some((position, seconds)) = &mut effects.blast {
@@ -591,7 +507,7 @@ impl Plugin for ToolsPlugin {
         app.init_resource::<TetherSnaps>()
             .add_systems(FixedUpdate, (
                 drill.before(physics::step_physics),
-                collect_raw_materials.before(physics::step_physics),
+                use_claws.before(physics::step_physics),
                 strain_tethers.after(physics::step_physics),
             ))
             .add_systems(Update, (use_tools, draw_tool_effects));

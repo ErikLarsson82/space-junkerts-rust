@@ -121,7 +121,8 @@ fn place_schematics(
                     worlds.get(WorldId::DEEP_SPACE).bodies[&site].borrow_mut().set_sleeping_allowed(false);
                     // Drawn where it was placed from its first frame, as the bodies were synced before this
                     commands.entity(site).insert(transform.with_translation(transform.translation.with_z(SITE_Z)));
-                    player.in_hands = None;
+                    // The schematic is used up
+                    player.put_down();
                 }
             }
             placing.showing = false;
@@ -135,7 +136,7 @@ fn place_schematics(
     }
 }
 
-/// Interacting with the deposit of a construction site with the box in the hands moves what the astronaut carries
+/// Interacting with the deposit of a construction site with the handheld claw in the hands moves what the astronaut carries
 /// into the site, as much of each as it still needs. build_constructions builds it if that was enough.
 fn deposit_raw_materials(
     mut deposits: MessageReader<DepositRequested>,
@@ -146,7 +147,7 @@ fn deposit_raw_materials(
         let (Ok((player, mut storage)), Ok(mut site)) = (players.get_mut(deposit.player), sites.get_mut(deposit.site)) else {
             continue;
         };
-        if player.in_hands != Some(Equipment::Box) {
+        if player.in_hands != Some(Equipment::Claw) {
             continue;
         }
 

@@ -8,7 +8,7 @@ use box2d_rs::b2_math::B2vec2;
 use crate::{
     ControllerInput,
     physics::{self, InWorld, InteractableDef, PIXELS_PER_METER, PhysicsDebug, PhysicsWorlds, WorldId, to_b2, world_to_meters},
-    player::{ASTRONAUT_PATH, Player, PlayerParts},
+    player::{ASTRONAUT_PATH, Equipment, Player, PlayerParts},
     inventory::{CargoInventory, InventoryScreen},
     power::Powered,
     terminal::TerminalScreen,
@@ -235,9 +235,11 @@ fn aim_crosshairs(
         let Ok((mut transform, mut visibility, mut layers)) = crosshairs.get_mut(parts.crosshair) else {
             continue;
         };
-        // No crosshair while grabbing with empty hands, which also means nothing is focused to interact with
+        // No crosshair while grabbing with empty hands, or while welding, where the weld piece is in its place. That
+        // also means nothing is focused to interact with. The right stick still turns the astronaut, see drive_players.
         let grabbing = player.in_hands.is_none() && player.active;
-        let aiming = controller_input.aim != Vec2::ZERO && !grabbing;
+        let welding = player.in_hands == Some(Equipment::Welder) && controller_input.use_held;
+        let aiming = controller_input.aim != Vec2::ZERO && !grabbing && !welding;
         visibility.set_if_neq(shown(aiming));
         if aiming {
             let offset = controller_input.aim.normalize() * CROSSHAIR_DISTANCE * PIXELS_PER_METER;
@@ -351,13 +353,15 @@ fn glow_interactables(
 pub(crate) fn interact(
     mut commands: Commands,
     mut worlds: NonSendMut<PhysicsWorlds>,
-    mut players: Query<(Entity, &ControllerInput, &mut Focus, &mut InWorld, &mut TerminalScreen, &mut InventoryScreen), With<Player>>,
+    mut players: Query<(Entity, &Player, &ControllerInput, &mut Focus, &mut InWorld, &mut TerminalScreen, &mut InventoryScreen)>,
     interactables: Query<(&Interactable, &InWorld, &GlobalTransform, Option<&ChildOf>), Without<Player>>,
     mut deposits: MessageWriter<DepositRequested>,
     powered: Query<(), With<Powered>>,
 ) {
-    for (entity, controller_input, mut focus, mut in_world, mut terminal, mut inventory) in &mut players {
-        if !controller_input.interact {
+    for (entity, player, controller_input, mut focus, mut in_world, mut terminal, mut inventory) in &mut players {
+        // While welding, Right bumper turns the weld piece instead, see welder.rs
+        let welding = player.in_hands == Some(Equipment::Welder) && controller_input.use_held;
+        if !controller_input.interact || welding {
             continue;
         }
         let Some((target, (interactable, ..))) = focus.0.and_then(|focused| Some((focused, interactables.get(focused).ok()?))) else {
