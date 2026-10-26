@@ -127,10 +127,20 @@ pub(crate) fn power_indicators_json(json: &Value) -> impl Iterator<Item = B2vec2
         .filter_map(|fixture| Some(json_vec2(&fixture.get("circle")?["center"])))
 }
 
-/// The first image of a RUBE file.
+/// The first image of a RUBE file, leaving out derelict art, see rube_derelict_image.
 /// An image with the custom property `unused` is only a reference in RUBE, and is drawn some other way.
 pub(crate) fn rube_image(json: &Value) -> Option<RubeImage> {
-    let image = json["image"].get(0)?;
+    rube_image_where(json, false)
+}
+
+/// The art of a RUBE file for when it is derelict: the image with "derelict" in its file name
+pub(crate) fn rube_derelict_image(json: &Value) -> Option<RubeImage> {
+    rube_image_where(json, true)
+}
+
+fn rube_image_where(json: &Value, derelict: bool) -> Option<RubeImage> {
+    let is_derelict = |image: &Value| image["file"].as_str().is_some_and(|file| file.contains("derelict"));
+    let image = json["image"].as_array()?.iter().find(|image| is_derelict(image) == derelict)?;
     if json_custom_bool(image, "unused") {
         return None;
     }
@@ -173,7 +183,7 @@ fn json_custom_property<'a>(owner: &'a Value, name: &str) -> Option<&'a Value> {
 }
 
 /// Value of a RUBE custom bool property, false if the body, fixture or image does not have it
-fn json_custom_bool(owner: &Value, name: &str) -> bool {
+pub(crate) fn json_custom_bool(owner: &Value, name: &str) -> bool {
     json_custom_property(owner, name).and_then(|property| property["bool"].as_bool()).unwrap_or(false)
 }
 

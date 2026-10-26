@@ -13,30 +13,6 @@
 			[
 				
 				{
-					"circle" : 
-					{
-						"center" : 
-						{
-							"x" : 0.2739628851413727,
-							"y" : 0.3243995308876038
-						},
-						"radius" : 0.02969493530690670
-					},
-					"customProperties" : 
-					[
-						
-						{
-							"bool" : true,
-							"name" : "power_indicator"
-						}
-					],
-					"density" : 1,
-					"friction" : 0.2,
-					"name" : "power-indicator",
-					"sensor" : true
-				},
-				
-				{
 					"density" : 4,
 					"friction" : 0.2,
 					"name" : "cargo-module-fixture",
@@ -60,6 +36,30 @@
 							]
 						}
 					}
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : 0.2739628851413727,
+							"y" : 0.3243995308876038
+						},
+						"radius" : 0.02969493530690670
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"bool" : true,
+							"name" : "power_indicator"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "power-indicator",
+					"sensor" : true
 				},
 				
 				{
@@ -144,6 +144,25 @@
 	},
 	"image" : 
 	[
+		
+		{
+			"aspectScale" : 1,
+			"body" : -1,
+			"center" : 0,
+			"corners" : 
+			{
+				"x" : [ -0.5, 0.5, 0.5, -0.5 ],
+				"y" : [ -0.5, -0.5, 0.5, 0.5 ]
+			},
+			"file" : "1x/derelict-cargo-module.png",
+			"filter" : 0,
+			"glDrawElements" : [ 0, 1, 2, 2, 3, 0 ],
+			"glTexCoordPointer" : [ 0.0, 0.0, 1, 0.0, 1, 1, 0.0, 1 ],
+			"glVertexPointer" : [ -0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5 ],
+			"name" : "image1",
+			"opacity" : 0.5,
+			"scale" : 1
+		},
 		
 		{
 			"aspectScale" : 1,

@@ -18,8 +18,8 @@ use crate::interact::Action;
 use super::{
     debug::{DebugDrawBuffer, attach_debug_draw},
     rube::{
-        RubeAction, RubeImage, create_body, interactables_json, json_f32, json_vec2, load_json, power_indicators_json,
-        rube_image,
+        RubeAction, RubeImage, create_body, interactables_json, json_custom_bool, json_f32, json_vec2, load_json,
+        power_indicators_json, rube_derelict_image, rube_image,
     },
     to_b2, to_vec2,
 };
@@ -84,6 +84,8 @@ pub(crate) struct Spawn {
     pub(crate) name: String,
     pub(crate) position: B2vec2,
     pub(crate) angle: f32,
+    /// What it spawns is derelict, from the custom property `derelict`
+    pub(crate) derelict: bool,
 }
 
 /// A circle the player can interact with.
@@ -120,6 +122,8 @@ pub(crate) struct Prefab {
     pub(crate) interactables: Vec<InteractableDef>,
     /// Where its power indicators are, relative to the body
     pub(crate) power_indicators: Vec<B2vec2>,
+    /// The art to draw the body with while it is derelict, if it has some
+    pub(crate) derelict_image: Option<RubeImage>,
 }
 
 /// A joint that keeps an entity's body holding on to another body
@@ -216,6 +220,7 @@ impl PhysicsWorld {
                     name: body_name.to_owned(),
                     position: json_vec2(&body_json["position"]),
                     angle: json_f32(&body_json["angle"]),
+                    derelict: json_custom_bool(body_json, "derelict"),
                 });
                 continue;
             }
@@ -461,6 +466,7 @@ impl PhysicsWorlds {
     ) -> Option<Prefab> {
         let json = load_json(path);
         let image = rube_image(&json);
+        let derelict_image = rube_derelict_image(&json);
         let body_json = json["body"].get(0)?;
         let interactables = interactables_json(body_json)
             .filter_map(|(circle, action)| {
@@ -478,6 +484,6 @@ impl PhysicsWorlds {
         data.entity = Some(entity);
         body.borrow_mut().set_user_data(&data);
         world.bodies.insert(entity, body);
-        Some(Prefab { image, interactables, power_indicators })
+        Some(Prefab { image, interactables, power_indicators, derelict_image })
     }
 }

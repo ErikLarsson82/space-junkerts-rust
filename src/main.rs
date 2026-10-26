@@ -4,6 +4,7 @@ mod camera;
 mod claw;
 mod construction;
 mod crafting;
+mod derelict;
 mod interact;
 mod inventory;
 mod physics;
@@ -52,6 +53,11 @@ struct Controller(Entity);
 #[derive(Resource, PartialEq)]
 struct Sandbox(bool);
 
+/// For trying out several players with fewer controllers: every player is there from the start, standing still until a
+/// controller takes it over. Turned on with `cargo run -- --all-players`.
+#[derive(Resource, PartialEq)]
+struct AllPlayers(bool);
+
 const STICK_DEADZONE: f32 = 0.2;
 
 const NATIVE: Vec2 = Vec2::new(2560., 1440.);
@@ -63,6 +69,7 @@ fn main() {
     App::new()
         // Before the plugins, so their Startup systems can tell
         .insert_resource(Sandbox(sandbox))
+        .insert_resource(AllPlayers(std::env::args().any(|arg| arg == "--all-players")))
         .add_plugins(DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
@@ -85,6 +92,7 @@ fn main() {
                 inventory::InventoryPlugin,
                 claw::ClawPlugin,
                 power::PowerPlugin,
+                derelict::DerelictPlugin,
             )
         )
         .add_systems(Startup, spawn_hud)

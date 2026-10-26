@@ -7,14 +7,11 @@ use crate::{
     ControllerInput, Sandbox,
     camera::MINIMAP_SIZE,
     interact,
-    physics::{InWorld, PhysicsWorlds, RawMaterial},
+    derelict::Derelict,
+    physics::{CargoModule, InWorld, RawMaterial},
     player::{Equipment, Player, PlayerParts},
     storage::RawStorage,
 };
-
-// The interiors whose cargo spots are stocked at the start, by the name of their RUBE file
-const STARTING_INTERIOR: &str = "cargo-module-layout";
-const DERELICT_INTERIOR: &str = "derelict-cargo-module-layout";
 
 const GRID_SPRITE: &str = "4x/inventory-ui.png";
 const SELECTED_SPRITE: &str = "4x/inventory-ui-selected.png";
@@ -167,18 +164,25 @@ fn load_item_sprites(mut commands: Commands, asset_server: Res<AssetServer>) {
 /// are there.
 fn stock_starting_cargo(
     sandbox: Res<Sandbox>,
-    worlds: NonSend<PhysicsWorlds>,
+    modules: Query<(&Children, Has<Derelict>), With<CargoModule>>,
+    portals: Query<&interact::Interactable>,
     mut cargos: Query<(Entity, &InWorld, &mut CargoInventory)>,
 ) {
+    // The insides of the cargo modules, by whether the module is derelict
+    let (mut derelict_insides, mut insides) = (Vec::new(), Vec::new());
+    for (children, derelict) in &modules {
+        let inside = children.iter().filter_map(|child| portals.get(child).ok()?.leads_to());
+        if derelict { derelict_insides.extend(inside) } else { insides.extend(inside) }
+    }
+
     let mut cargos: Vec<_> = cargos.iter_mut().collect();
     cargos.sort_by_key(|(entity, ..)| *entity);
-    // By the interior they are in
     let (mut starting, mut derelict) = (Vec::new(), Vec::new());
     for (_, in_world, inventory) in cargos {
-        match worlds.get(in_world.0).name.as_str() {
-            STARTING_INTERIOR => starting.push(inventory),
-            DERELICT_INTERIOR => derelict.push(inventory),
-            _ => {}
+        if derelict_insides.contains(&in_world.0) {
+            derelict.push(inventory);
+        } else if insides.contains(&in_world.0) {
+            starting.push(inventory);
         }
     }
 

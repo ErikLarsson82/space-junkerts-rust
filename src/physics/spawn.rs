@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use box2d_rs::b2_math::B2vec2;
 
 use crate::{
+    derelict::{Derelict, ModuleArt},
     Sandbox,
     power::{UsesPower, spawn_power_indicator},
     claw::{CLAW_MODULE_PATH, ClawModule},
@@ -24,8 +25,8 @@ const ASTEROID_PATH: &str = "assets/asteroid.json";
 pub(crate) const ASTEROID_A_PATH: &str = "assets/asteroid-a.json";
 const SHIP_ALPHA_PATH: &str = "assets/ship-alpha.json";
 pub(crate) const CARGO_MODULE_PATH: &str = "assets/cargo-module.json";
-// A cargo module with nothing working inside, for the players to find
-const DERELICT_CARGO_MODULE_PATH: &str = "assets/derelict-cargo-module.json";
+// Bonded to the big asteroid, so it doesn't move
+const DRILL_STATION_PATH: &str = "assets/drill-station-module.json";
 const ELECTRONIC_CIRCUIT_PATH: &str = "assets/electronic-circuit.json";
 const METAL_PATH: &str = "assets/metal.json";
 const ICE_PATH: &str = "assets/ice.json";
@@ -161,23 +162,31 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
     }
 
     for spawn in std::mem::take(&mut world.spawns) {
-        let Spawn { position, angle, .. } = spawn;
-        match spawn.name.as_str() {
+        let Spawn { position, angle, derelict, .. } = spawn;
+        let spawned = match spawn.name.as_str() {
             // The players spawn when they join, see spawn_player
-            "spawn_player" => worlds.get_mut(id).player_spawn = Some((position, angle)),
-            "spawn_asteroid" => {
-                spawn_prefab(commands, asset_server, worlds, id, ASTEROID_PATH, position, angle, Asteroid);
+            "spawn_player" => {
+                worlds.get_mut(id).player_spawn = Some((position, angle));
+                None
             }
-            "spawn_ship_alpha" => {
-                spawn_prefab(commands, asset_server, worlds, id, SHIP_ALPHA_PATH, position, angle, ());
-            }
+            "spawn_asteroid" => spawn_prefab(commands, asset_server, worlds, id, ASTEROID_PATH, position, angle, Asteroid),
+            "spawn_ship_alpha" => spawn_prefab(commands, asset_server, worlds, id, SHIP_ALPHA_PATH, position, angle, ()),
             "spawn_cargo_module" => {
-                spawn_prefab(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, CargoModule);
+                spawn_prefab(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, CargoModule)
             }
-            "spawn_derelict_cargo_module" => {
-                spawn_prefab(commands, asset_server, worlds, id, DERELICT_CARGO_MODULE_PATH, position, angle, CargoModule);
+            "spawn_drill_station" => {
+                // In front of the asteroid it is on
+                let in_front = Transform::from_xyz(0., 0., 1.1);
+                spawn_prefab(commands, asset_server, worlds, id, DRILL_STATION_PATH, position, angle, UsesPower)
+                    .inspect(|station| { commands.entity(*station).insert(in_front); })
             }
-            name => warn!("Nothing to spawn for {name}"),
+            name => {
+                warn!("Nothing to spawn for {name}");
+                None
+            }
+        };
+        if derelict && let Some(entity) = spawned {
+            commands.entity(entity).insert(Derelict);
         }
     }
 }
@@ -207,6 +216,10 @@ pub(crate) fn spawn_prefab(
     ));
     if let Some(image) = &prefab.image {
         commands.entity(entity).insert(image_sprite(asset_server, image));
+        if let Some(derelict) = &prefab.derelict_image {
+            let art = ModuleArt { normal: asset_server.load(image.file.clone()), derelict: asset_server.load(derelict.file.clone()) };
+            commands.entity(entity).insert(art);
+        }
     }
     for center in prefab.power_indicators {
         // An indicator is one pixel of the art, so it is moved onto the pixel it is on

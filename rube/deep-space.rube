@@ -38,6 +38,16 @@
       "bitplane32"
     ]
   },
+  "customPropertyDefs" : 
+  [
+    
+    {
+      "class" : "body",
+      "displayName" : "derelict",
+      "name" : "derelict",
+      "type" : "bool"
+    }
+  ],
   "metaworld" : 
   {
     "allowSleep" : true,
@@ -319,13 +329,44 @@
         "angle" : 0,
         "angularVelocity" : 0,
         "awake" : true,
+        "customProperties" : 
+        [
+          
+          {
+            "bool" : true,
+            "name" : "derelict"
+          }
+        ],
         "id" : 9,
         "linearVelocity" : 0,
-        "name" : "spawn_derelict_cargo_module",
+        "name" : "spawn_cargo_module",
         "position" : 
         {
           "x" : 5.35165262222290,
           "y" : -14.79003906250
+        },
+        "type" : "static"
+      },
+      
+      {
+        "angle" : 0,
+        "angularVelocity" : 0,
+        "awake" : true,
+        "customProperties" : 
+        [
+          
+          {
+            "bool" : true,
+            "name" : "derelict"
+          }
+        ],
+        "id" : 10,
+        "linearVelocity" : 0,
+        "name" : "spawn_drill_station",
+        "position" : 
+        {
+          "x" : 11.74003028869629,
+          "y" : -6.287136077880859
         },
         "type" : "static"
       }

@@ -10,6 +10,7 @@ use crate::{
     physics::{self, InWorld, InteractableDef, PIXELS_PER_METER, PhysicsDebug, PhysicsWorlds, WorldId, to_b2, world_to_meters},
     player::{ASTRONAUT_PATH, Player, PlayerParts},
     inventory::{CargoInventory, InventoryScreen},
+    power::Powered,
     terminal::TerminalScreen,
 };
 
@@ -353,6 +354,7 @@ pub(crate) fn interact(
     mut players: Query<(Entity, &ControllerInput, &mut Focus, &mut InWorld, &mut TerminalScreen, &mut InventoryScreen), With<Player>>,
     interactables: Query<(&Interactable, &InWorld, &GlobalTransform, Option<&ChildOf>), Without<Player>>,
     mut deposits: MessageWriter<DepositRequested>,
+    powered: Query<(), With<Powered>>,
 ) {
     for (entity, controller_input, mut focus, mut in_world, mut terminal, mut inventory) in &mut players {
         if !controller_input.interact {
@@ -380,10 +382,10 @@ pub(crate) fn interact(
                     .map(|body| body.borrow().get_linear_velocity_from_world_point(position))
                     .unwrap_or(B2vec2::zero());
 
-                // A box2d body can't leave its world, so the player's is destroyed and built again in the other world
-                let angle = worlds.get(from).bodies[&entity].borrow().get_angle();
+                // A box2d body can't leave its world, so the player's is destroyed and built again in the other world.
+                // Upright, as the astronaut turned some other way can end up stuck in the walls round the portal.
                 worlds.get_mut(from).remove(entity);
-                if worlds.load_prefab(to, entity, ASTRONAUT_PATH, position, angle).is_none() {
+                if worlds.load_prefab(to, entity, ASTRONAUT_PATH, position, 0.).is_none() {
                     warn!("{ASTRONAUT_PATH} needs a body");
                     continue;
                 }
@@ -396,7 +398,11 @@ pub(crate) fn interact(
             }
             Action::Cargo => {
                 stop(&worlds, entity, in_world.0);
-                inventory.open(target);
+                // A cargo spot needs its module to have power
+                match module_around(&interactables, in_world.0) {
+                    Some(module) if !powered.contains(module) => terminal.open_power_off(module),
+                    _ => inventory.open(target),
+                }
             }
             Action::Battery(_) => {
                 stop(&worlds, entity, in_world.0);
@@ -404,11 +410,7 @@ pub(crate) fn interact(
             }
             Action::Terminal => {
                 stop(&worlds, entity, in_world.0);
-                // The terminal is inside the ship module whose portal leads into this world
-                let module = interactables.iter()
-                    .find(|(interactable, ..)| interactable.action == Action::Portal(in_world.0))
-                    .and_then(|(.., parent)| parent.map(ChildOf::parent));
-                terminal.open_terminal(module);
+                terminal.open_terminal(module_around(&interactables, in_world.0));
             }
             Action::Deposit => {
                 // A deposit is a child of its construction site
@@ -418,6 +420,16 @@ pub(crate) fn interact(
             }
         }
     }
+}
+
+/// The module the world `inside` is the inside of: the one whose portal leads into it
+fn module_around(
+    interactables: &Query<(&Interactable, &InWorld, &GlobalTransform, Option<&ChildOf>), Without<Player>>,
+    inside: WorldId,
+) -> Option<Entity> {
+    interactables.iter()
+        .find(|(interactable, ..)| interactable.action == Action::Portal(inside))
+        .and_then(|(.., parent)| parent.map(ChildOf::parent))
 }
 
 /// A player stops dead when it opens the screen of a panel (a terminal, battery or cargo spot), so it doesn't drift

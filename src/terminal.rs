@@ -9,7 +9,7 @@ use bevy_tui_texture::{
 };
 use font_kit::{family_name::FamilyName, properties::Properties, source::SystemSource};
 use ratatui::{
-    layout::{Constraint, Layout},
+    layout::{Constraint, Flex, Layout},
     style::{Style, Stylize},
     text::Line,
     widgets::{Block, Gauge, LineGauge, Paragraph},
@@ -22,6 +22,7 @@ use crate::{
     inventory::{CargoInventory, equipment_name},
     physics::{InWorld, RawMaterial},
     player::{PERSONAL_CAPACITY, Player, PlayerParts},
+    power::Powered,
     storage::RawStorage,
 };
 
@@ -44,6 +45,8 @@ enum Menu {
     ModuleInventory,
     /// The recipes, made from what the ship module stores
     Craft,
+    /// Only says the module has no power, for a panel that needs it, see TerminalScreen::open_power_off
+    PowerOff,
 }
 
 /// Which battery is being charged, from the other one
@@ -113,7 +116,7 @@ impl Menu {
                 ("Charge personal battery", Command::Charge(Charge::Personal)),
                 ("Charge on-board battery", Command::Charge(Charge::OnBoard)),
             ],
-            Menu::AstronautInventory | Menu::ModuleInventory => &[],
+            Menu::AstronautInventory | Menu::ModuleInventory | Menu::PowerOff => &[],
         }
     }
 }
@@ -158,6 +161,18 @@ impl TerminalScreen {
     /// Opens a terminal at the top of the root menu, in the ship module `module` if it is in one
     pub(crate) fn open_terminal(&mut self, module: Option<Entity>) {
         *self = Self { open: true, module, ..default() };
+    }
+
+    /// Says that the module has no power, for a panel in it that needs power to be used
+    pub(crate) fn open_power_off(&mut self, module: Entity) {
+        *self = Self { open: true, menu: Menu::PowerOff, module: Some(module), ..default() };
+    }
+
+    /// The screen only says "Power off": the module it is in has no power. The battery works without it, so
+    /// that is how a module gets its power back.
+    fn shows_power_off(&self, powered: &Query<(), With<Powered>>) -> bool {
+        self.menu == Menu::PowerOff
+            || self.menu != Menu::Battery && self.module.is_some_and(|module| !powered.contains(module))
     }
 
     /// Opens the screen of an on-board battery
@@ -241,10 +256,18 @@ fn choose_in_terminals(
     mut players: Query<(&ControllerInput, &mut TerminalScreen, &InWorld, &mut RawStorage)>,
     mut modules: Query<&mut RawStorage, Without<TerminalScreen>>,
     mut cargo_holds: Query<(&InWorld, &mut CargoInventory)>,
+    powered: Query<(), With<Powered>>,
     sandbox: Res<Sandbox>,
 ) {
     for (controller_input, mut screen, in_world, mut carried) in &mut players {
         if !screen.open {
+            continue;
+        }
+        // Without power only back works, and it closes the screen
+        if screen.shows_power_off(&powered) {
+            if controller_input.menu_back {
+                screen.open = false;
+            }
             continue;
         }
         let Some(task) = choose_in_terminal(controller_input, &mut screen, sandbox.0) else {
@@ -371,6 +394,7 @@ fn draw_terminals(
     mut terminals: Query<&mut Tui, With<TerminalUi>>,
     batteries: Query<&BatteryCharge>,
     storages: Query<&RawStorage>,
+    powered: Query<(), With<Powered>>,
     sandbox: Res<Sandbox>,
 ) {
     for (screen, player, carried, parts) in &players {
@@ -378,6 +402,10 @@ fn draw_terminals(
             continue;
         };
         if !screen.open {
+            continue;
+        }
+        if screen.shows_power_off(&powered) {
+            draw_power_off(tui);
             continue;
         }
         match screen.menu {
@@ -428,6 +456,17 @@ fn draw_inventory(mut tui: Mut<Tui>, title: &str, storage: Option<&RawStorage>) 
             .ratio(total as f64 / capacity as f64)
             .label(format!("{total} / {capacity}"));
         frame.render_widget(gauge, total_area);
+    });
+}
+
+fn draw_power_off(mut tui: Mut<Tui>) {
+    tui.draw(|frame| {
+        let block = Block::bordered().title("Terminal");
+        let inside = block.inner(frame.area());
+        frame.render_widget(block, frame.area());
+        // In the middle of the screen
+        let [middle] = Layout::vertical([Constraint::Length(1)]).flex(Flex::Center).areas(inside);
+        frame.render_widget(Paragraph::new("Power off").centered(), middle);
     });
 }
 

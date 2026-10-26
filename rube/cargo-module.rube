@@ -43,16 +43,16 @@
     
     {
       "class" : "fixture",
-      "displayName" : "portal_to",
-      "name" : "portal_to",
-      "type" : "string"
+      "displayName" : "power_indicator",
+      "name" : "power_indicator",
+      "type" : "bool"
     },
     
     {
       "class" : "fixture",
-      "displayName" : "power_indicator",
-      "name" : "power_indicator",
-      "type" : "bool"
+      "displayName" : "portal_to",
+      "name" : "portal_to",
+      "type" : "string"
     }
   ],
   "metaworld" : 
@@ -200,6 +200,18 @@
         "flip" : false,
         "id" : 1,
         "name" : "image0",
+        "opacity" : 0.5,
+        "scale" : 1
+      },
+      
+      {
+        "aspectScale" : 1,
+        "center" : 0,
+        "file" : "../assets/1x/derelict-cargo-module.png",
+        "filter" : 0,
+        "flip" : false,
+        "id" : 2,
+        "name" : "image1",
         "opacity" : 0.5,
         "scale" : 1
       }

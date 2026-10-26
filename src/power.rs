@@ -45,7 +45,7 @@ struct PowerIndicator;
 
 /// Where power comes from
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Source {
+pub(crate) enum Source {
     /// An on-board battery, the interactable with a BatteryCharge
     OnBoard(Entity),
     /// The battery in a player's hands, with its charge in Player::power
@@ -66,7 +66,7 @@ pub(crate) fn spawn_power_indicator(commands: &mut Commands, id: WorldId, center
 
 /// Works out which battery each module runs on, drains the batteries for it, and marks the modules that have power
 #[allow(clippy::too_many_arguments)]
-fn distribute_power(
+pub(crate) fn distribute_power(
     mut commands: Commands,
     time: Res<Time>,
     worlds: NonSend<PhysicsWorlds>,
