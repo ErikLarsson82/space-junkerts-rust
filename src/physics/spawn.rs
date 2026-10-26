@@ -135,10 +135,8 @@ fn spawn_deep_space(
             let at = position + to_b2(offset);
             spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, ASTEROID_A_PATH, at, 0., AsteroidA);
         }
-        let at = position + to_b2(START_CLAW_MODULE_OFFSET);
-        spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CLAW_MODULE_PATH, at, 0., ClawModule::default());
     }
-    // Spawn even if not sandbox
+    // The claw module is there in every mode
     if let Some((position, _)) = worlds.get(WorldId::DEEP_SPACE).player_spawn {
         let at = position + to_b2(START_CLAW_MODULE_OFFSET);
         spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CLAW_MODULE_PATH, at, 0., ClawModule::default());

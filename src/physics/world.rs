@@ -376,6 +376,29 @@ impl PhysicsWorld {
         self.links.push(Link { kind: LinkKind::Tether, joint, a, b, local_a, local_b, strain: 0. });
     }
 
+    /// The entities tied to `entity` by tethers, directly or through others in between. Not `entity` itself.
+    pub(crate) fn tethered(&self, entity: Entity) -> Vec<Entity> {
+        let body_entity = |body: &BodyPtr<UserData>| body.borrow().get_user_data().and_then(|data| data.entity);
+        let ends: Vec<(Entity, Entity)> = self.links.iter()
+            .filter(|link| link.kind == LinkKind::Tether)
+            .filter_map(|link| Some((body_entity(&link.a)?, body_entity(&link.b)?)))
+            .collect();
+
+        let mut found = vec![entity];
+        let mut next = 0;
+        while let Some(&at) = found.get(next) {
+            next += 1;
+            for &(a, b) in &ends {
+                let other = if a == at { b } else if b == at { a } else { continue };
+                if !found.contains(&other) {
+                    found.push(other);
+                }
+            }
+        }
+        found.remove(0);
+        found
+    }
+
     /// The index of the tether whose second end is on `body`
     pub(crate) fn tether_to(&self, body: &BodyPtr<UserData>) -> Option<usize> {
         self.links.iter().position(|link| link.kind == LinkKind::Tether && Rc::ptr_eq(&link.b, body))

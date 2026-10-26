@@ -1,12 +1,14 @@
 //! The claw module chomps up the asteroid-a that drift into its jaws, and leaves raw materials behind.
+//! Tethered to a cargo module it chomps metal and ice as well, and puts all it gets straight into the module's storage.
 //! It has no inside to enter, so it has no battery of its own, and only chomps while something powers it.
 
 use bevy::prelude::*;
 use box2d_rs::b2_fixture::FixturePtr;
 
 use crate::{
-    physics::{self, AsteroidA, InWorld, PhysicsWorlds, RawMaterial, UserData},
+    physics::{self, AsteroidA, CargoModule, InWorld, PhysicsWorlds, RawMaterial, UserData},
     power::{Powered, UsesPower},
+    storage::RawStorage,
     tools::break_asteroid_a,
 };
 
@@ -25,17 +27,23 @@ pub(crate) struct ClawModule {
     chomp_seconds: f32,
 }
 
-/// Chomps every asteroid-a that touches the chomp area of a powered claw module, which is its jaws.
+/// Chomps every asteroid-a that touches the chomp area of a powered claw module, which is its jaws. Tethered to a
+/// cargo module, it chomps the metal and ice there too, into the module's storage.
 /// After the step, as bodies can't be destroyed during it.
+#[allow(clippy::too_many_arguments)]
 fn chomp(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut worlds: NonSendMut<PhysicsWorlds>,
     time: Res<Time>,
     mut claws: Query<(Entity, &InWorld, &mut ClawModule, &mut Sprite, Has<Powered>)>,
+    mut holds: Query<&mut RawStorage, With<CargoModule>>,
     asteroid_as: Query<(), With<AsteroidA>>,
+    raw_materials: Query<&RawMaterial>,
 ) {
     for (claw, in_world, mut module, mut sprite, powered) in &mut claws {
+        // The cargo module the claw is tethered to, if it is
+        let hold = worlds.get(in_world.0).tethered(claw).into_iter().find(|entity| holds.contains(*entity));
         let Some(body) = worlds.get(in_world.0).bodies.get(&claw) else {
             continue;
         };
@@ -54,14 +62,25 @@ fn chomp(
                 return None;
             }
             let entity = edge.other.upgrade()?.borrow().get_user_data()?.entity?;
-            asteroid_as.contains(entity).then_some(entity)
+            let metal_or_ice = matches!(raw_materials.get(entity), Ok(RawMaterial::Metal | RawMaterial::Ice));
+            (asteroid_as.contains(entity) || hold.is_some() && metal_or_ice).then_some(entity)
         }).collect();
 
-        if !chomped.is_empty() {
+        let mut hold = hold.and_then(|hold| holds.get_mut(hold).ok());
+        for entity in chomped {
+            if asteroid_as.contains(entity) {
+                break_asteroid_a(&mut commands, &asset_server, &mut worlds, in_world.0, entity, &CLAW_YIELD, hold.as_deref_mut());
+            } else if let (Ok(&material), Some(hold)) = (raw_materials.get(entity), &mut hold) {
+                let world = worlds.get_mut(in_world.0);
+                // A body touching with more than one fixture is only taken in once. While the storage is full the
+                // jaws leave it be.
+                if !world.bodies.contains_key(&entity) || !hold.add(material) {
+                    continue;
+                }
+                world.remove(entity);
+                commands.entity(entity).despawn();
+            }
             module.chomp_seconds = CHOMP_SECONDS;
-        }
-        for asteroid in chomped {
-            break_asteroid_a(&mut commands, &asset_server, &mut worlds, in_world.0, asteroid, &CLAW_YIELD);
         }
 
         let was_chomping = module.chomp_seconds > 0.;

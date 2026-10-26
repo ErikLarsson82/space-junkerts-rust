@@ -448,12 +448,14 @@ fn drill(
     }
 
     for (id, chunk) in broken {
-        break_asteroid_a(&mut commands, &asset_server, &mut worlds, id, chunk, &CHUNK_YIELD);
+        break_asteroid_a(&mut commands, &asset_server, &mut worlds, id, chunk, &CHUNK_YIELD, None);
     }
 }
 
 /// Destroys an asteroid-a, and leaves one raw material where it was, picked by the chances in `yields`.
-/// Whatever chance is left over leaves nothing. Must not be called during a step.
+/// Whatever chance is left over leaves nothing. The material goes straight into `storage` instead, if there is one
+/// with room. Must not be called during a step.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn break_asteroid_a(
     commands: &mut Commands,
     asset_server: &AssetServer,
@@ -461,6 +463,7 @@ pub(crate) fn break_asteroid_a(
     id: WorldId,
     chunk: Entity,
     yields: &[(RawMaterial, f32)],
+    storage: Option<&mut RawStorage>,
 ) {
     // Two drills can break the same one in the same step
     let Some(body) = worlds.get(id).bodies.get(&chunk) else {
@@ -476,6 +479,9 @@ pub(crate) fn break_asteroid_a(
     let Some(material) = roll_yield(yields) else {
         return;
     };
+    if storage.is_some_and(|storage| storage.add(material)) {
+        return;
+    }
     let spawned = spawn_prefab(commands, asset_server, worlds, id, material.path(), position, angle, material);
     if let Some(spawned) = spawned {
         worlds.get(id).bodies[&spawned].borrow_mut().set_linear_velocity(velocity);
