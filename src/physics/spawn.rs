@@ -170,7 +170,8 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
                 None
             }
             "spawn_asteroid" => spawn_prefab(commands, asset_server, worlds, id, ASTEROID_PATH, position, angle, Asteroid),
-            "spawn_ship_alpha" => spawn_prefab(commands, asset_server, worlds, id, SHIP_ALPHA_PATH, position, angle, ()),
+            // It has no battery of its own, so it runs on what it is tethered to
+            "spawn_ship_alpha" => spawn_prefab(commands, asset_server, worlds, id, SHIP_ALPHA_PATH, position, angle, UsesPower),
             "spawn_cargo_module" => {
                 spawn_prefab(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, CargoModule)
             }

@@ -38,7 +38,6 @@ const CHARGE_RATE: f32 = 10.;
 #[derive(Clone, Copy, PartialEq)]
 enum Menu {
     Root,
-    Folder,
     /// The screen of an on-board battery, see TerminalScreen::battery
     Battery,
     /// What the player carries. Has no entries, back returns from it.
@@ -53,6 +52,8 @@ enum Menu {
     Camera,
     /// Upgrades for the player using the terminal, paid for with what the ship module stores
     Upgrade,
+    /// The sticks fly the ship module the terminal is in, see pilot.rs. Has no entries, back stops piloting.
+    Pilot,
 }
 
 /// Which battery is being charged, from the other one
@@ -69,8 +70,6 @@ enum Charge {
 enum Command {
     /// Shows another menu. Back returns from it.
     Open(Menu),
-    /// Writes the entry's name to the log
-    Log,
     /// Starts charging a battery, or stops if it is already charging
     Charge(Charge),
     /// Something done to the ship module the terminal is in, see choose_in_terminals
@@ -139,16 +138,16 @@ impl Menu {
     fn entries(self, sandbox: bool) -> &'static [(&'static str, Command)] {
         match self {
             Menu::Root if sandbox => &[
-                ("Open folder", Command::Open(Menu::Folder)),
-                ("Log 4", Command::Log),
-                ("Craft", Command::Open(Menu::Craft)),
-                ("Upgrade", Command::Open(Menu::Upgrade)),
+                ("Pilot ship", Command::Open(Menu::Pilot)),
+                ("Craft item", Command::Open(Menu::Craft)),
+                ("Upgrade astronaut", Command::Open(Menu::Upgrade)),
                 ("Camera", Command::Open(Menu::Camera)),
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
                 ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
                 ("Move materials to ship module", Command::Do(Task::MoveToModule)),
             ],
             Menu::Root => &[
+                ("Pilot ship", Command::Open(Menu::Pilot)),
                 ("Craft", Command::Open(Menu::Craft)),
                 ("Upgrade", Command::Open(Menu::Upgrade)),
                 ("Camera", Command::Open(Menu::Camera)),
@@ -171,17 +170,12 @@ impl Menu {
                 ("Handheld claw", Command::Do(Task::Craft(Recipe::Claw))),
                 ("Cargo module schematic", Command::Do(Task::Craft(Recipe::CargoModuleSchematic))),
             ],
-            Menu::Folder => &[
-                ("Log 1", Command::Log),
-                ("Log 2", Command::Log),
-                ("Log 3", Command::Log),
-            ],
             Menu::Battery => &[
                 ("Charge personal battery", Command::Charge(Charge::Personal)),
                 ("Charge on-board battery", Command::Charge(Charge::OnBoard)),
             ],
             // The Camera menu's entries change as the game goes, see current_entries
-            Menu::AstronautInventory | Menu::ModuleInventory | Menu::PowerOff | Menu::Camera => &[],
+            Menu::AstronautInventory | Menu::ModuleInventory | Menu::PowerOff | Menu::Camera | Menu::Pilot => &[],
         }
     }
 }
@@ -243,6 +237,11 @@ impl TerminalScreen {
     /// Opens the screen of an on-board battery
     pub(crate) fn open_battery(&mut self, battery: Entity) {
         *self = Self { open: true, menu: Menu::Battery, battery: Some(battery), ..default() };
+    }
+
+    /// The ship module the player is piloting from this screen, if it is
+    pub(crate) fn piloted(&self) -> Option<Entity> {
+        self.module.filter(|_| self.open && self.menu == Menu::Pilot)
     }
 }
 
@@ -435,7 +434,7 @@ fn choose_in_terminal(controller_input: &ControllerInput, screen: &mut TerminalS
     }
 
     if controller_input.menu_select && !entries.is_empty() {
-        let (name, command) = &entries[screen.selected];
+        let (_name, command) = &entries[screen.selected];
         match *command {
             Command::Open(menu) => {
                 let parent = (screen.menu, screen.selected);
@@ -443,7 +442,6 @@ fn choose_in_terminal(controller_input: &ControllerInput, screen: &mut TerminalS
                 screen.menu = menu;
                 screen.selected = 0;
             }
-            Command::Log => info!("{name} was chosen in the terminal"),
             Command::Charge(charge) => {
                 screen.charging = if screen.charging == Some(charge) { None } else { Some(charge) };
             }
@@ -508,7 +506,7 @@ fn charge_batteries(
 }
 
 fn draw_terminals(
-    players: Query<(&TerminalScreen, &Player, &RawStorage, &PlayerParts, &Upgrades)>,
+    players: Query<(&TerminalScreen, &Player, &RawStorage, &PlayerParts, &Upgrades, &ControllerInput)>,
     mut terminals: Query<&mut Tui, With<TerminalUi>>,
     batteries: Query<&BatteryCharge>,
     storages: Query<&RawStorage>,
@@ -520,7 +518,7 @@ fn draw_terminals(
     sandbox: Res<Sandbox>,
 ) {
     let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
-    for (screen, player, carried, parts, upgrades) in &players {
+    for (screen, player, carried, parts, upgrades, controller_input) in &players {
         let Some(tui) = parts.terminal.and_then(|terminal| terminals.get_mut(terminal).ok()) else {
             continue;
         };
@@ -537,6 +535,7 @@ fn draw_terminals(
                 let stored = screen.module.and_then(|module| storages.get(module).ok());
                 draw_inventory(tui, "Ship module inventory", stored);
             }
+            Menu::Pilot => draw_pilot(tui, screen.module.is_some(), controller_input.ship_thrust > 0.),
             _ => {
                 let stored = screen.module.and_then(|module| storages.get(module).ok());
                 let entries = screen.menu.current_entries(sandbox.0, &views);
@@ -580,6 +579,30 @@ fn draw_inventory(mut tui: Mut<Tui>, title: &str, storage: Option<&RawStorage>) 
             .ratio(total as f64 / capacity as f64)
             .label(format!("{total} / {capacity}"));
         frame.render_widget(gauge, total_area);
+    });
+}
+
+/// How to fly the ship. `thrusting` is true while the right stick is up, which fires the thrusters the ship doesn't
+/// have yet.
+fn draw_pilot(mut tui: Mut<Tui>, has_module: bool, thrusting: bool) {
+    tui.draw(|frame| {
+        let block = Block::bordered().title("Pilot ship");
+        let inside = block.inner(frame.area());
+        frame.render_widget(block, frame.area());
+        if !has_module {
+            frame.render_widget(Paragraph::new("No ship module connected."), inside);
+            return;
+        }
+        let thrusters = if thrusting { Line::from("Thrusters: none fitted").red() } else { Line::from("Thrusters: none fitted") };
+        let lines = vec![
+            Line::from("Left stick       move"),
+            Line::from("Right stick < >  turn"),
+            Line::from("Right stick ^    fire thrusters"),
+            Line::from("B                stop piloting"),
+            Line::from(""),
+            thrusters,
+        ];
+        frame.render_widget(Paragraph::new(lines), inside);
     });
 }
 
@@ -644,9 +667,9 @@ fn draw_terminal(
 
     tui.draw(|frame| {
         let title = match screen.menu {
-            Menu::Craft => "Craft",
+            Menu::Craft => "Craft item",
             Menu::Camera => "Camera",
-            Menu::Upgrade => "Upgrade",
+            Menu::Upgrade => "Upgrade astronaut",
             _ => "Terminal",
         };
         let menu = Paragraph::new(lines).block(Block::bordered().title(title));

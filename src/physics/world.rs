@@ -136,9 +136,9 @@ pub(crate) struct Grip {
 /// What holds the two bodies of a link together
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum LinkKind {
-    /// Rigid, they move as one
+    /// Rigid, they move as one. Carries no power.
     Weld,
-    /// A rope, slack until it is stretched to its length. Electricity is meant to go along it later.
+    /// A rope, slack until it is stretched to its length. Carries power, see power.rs.
     Tether,
 }
 

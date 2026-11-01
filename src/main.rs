@@ -8,6 +8,7 @@ mod derelict;
 mod interact;
 mod inventory;
 mod physics;
+mod pilot;
 mod player;
 mod power;
 mod smash;
@@ -43,7 +44,13 @@ struct ControllerInput {
     menu_select: bool,
     /// True for the one frame East (B / circle) was pressed
     menu_back: bool,
-    zoom: f32
+    zoom: f32,
+    /// While piloting a ship, see pilot.rs: left stick, which way to move it
+    ship_movement: Vec2,
+    /// While piloting a ship: right stick sideways, 1 to turn it all the way counterclockwise, -1 clockwise
+    ship_turn: f32,
+    /// While piloting a ship: right stick up, 0 to 1, how hard to fire its thrusters
+    ship_thrust: f32,
 }
 
 /// The gamepad entity that controls a player. It stays on the player while the controller is disconnected,
@@ -100,6 +107,7 @@ fn main() {
                 derelict::DerelictPlugin,
                 welder::WelderPlugin,
                 smash::SmashPlugin,
+                pilot::PilotPlugin,
             )
         )
         .add_systems(Startup, spawn_hud)
@@ -137,12 +145,18 @@ fn read_gamepads(
             *controller_input = ControllerInput::default();
             continue;
         };
-        *controller_input = read_gamepad(gamepad, terminal.open || inventory.is_open(), zoom.enabled);
+        let menu_open = terminal.open || inventory.is_open();
+        *controller_input = read_gamepad(gamepad, menu_open, terminal.piloted().is_some(), zoom.enabled);
     }
 }
 
-/// `menu_open` is true while a terminal or an inventory is open
-fn read_gamepad(gamepad: &Gamepad, menu_open: bool, zoom_enabled: bool) -> ControllerInput {
+/// A stick, or nothing while it is in the deadzone
+fn stick(position: Vec2) -> Vec2 {
+    if position.length() < STICK_DEADZONE { Vec2::ZERO } else { position }
+}
+
+/// `menu_open` is true while a terminal or an inventory is open, and `piloting` while that terminal pilots a ship
+fn read_gamepad(gamepad: &Gamepad, menu_open: bool, piloting: bool, zoom_enabled: bool) -> ControllerInput {
     let mut input = ControllerInput {
         menu_move: IVec2::new(
             gamepad.just_pressed(GamepadButton::DPadRight) as i32 - gamepad.just_pressed(GamepadButton::DPadLeft) as i32,
@@ -153,8 +167,15 @@ fn read_gamepad(gamepad: &Gamepad, menu_open: bool, zoom_enabled: bool) -> Contr
         ..default()
     };
 
-    // While a menu is open the controller works it, and the player gets no input
+    // While a menu is open the controller works it, and the player gets no input.
+    // Piloting is a terminal screen too, where the sticks fly the ship.
     if menu_open {
+        if piloting {
+            input.ship_movement = stick(gamepad.left_stick());
+            let right_stick = stick(gamepad.right_stick());
+            input.ship_turn = -right_stick.x;
+            input.ship_thrust = right_stick.y.max(0.);
+        }
         return input;
     }
 
@@ -166,17 +187,10 @@ fn read_gamepad(gamepad: &Gamepad, menu_open: bool, zoom_enabled: bool) -> Contr
     input.kick = gamepad.just_pressed(GamepadButton::South);
     input.cancel = gamepad.just_pressed(GamepadButton::East);
 
-    let mut left_stick = gamepad.left_stick();
-    if left_stick.length() < STICK_DEADZONE {
-        left_stick = Vec2::ZERO;
-    }
     let dpad = gamepad.dpad();
-    input.movement = if dpad != Vec2::ZERO { dpad } else { left_stick };
+    input.movement = if dpad != Vec2::ZERO { dpad } else { stick(gamepad.left_stick()) };
 
-    let mut right_stick = gamepad.right_stick();
-    if right_stick.length() < STICK_DEADZONE {
-        right_stick = Vec2::ZERO;
-    }
+    let right_stick = stick(gamepad.right_stick());
     // The right stick either zooms or aims
     if zoom_enabled {
         input.zoom = right_stick.y;

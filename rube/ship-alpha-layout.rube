@@ -46,6 +46,13 @@
       "displayName" : "portal_to",
       "name" : "portal_to",
       "type" : "string"
+    },
+    
+    {
+      "class" : "fixture",
+      "displayName" : "terminal",
+      "name" : "terminal",
+      "type" : "bool"
     }
   ],
   "metaworld" : 
@@ -198,6 +205,34 @@
                 -3.915215253829956
               ]
             }
+          },
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
+                "bool" : true,
+                "name" : "terminal"
+              }
+            ],
+            "density" : 1,
+            "friction" : 0.2,
+            "id" : 5,
+            "name" : "terminal_fixture",
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.1325398087501526,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ -0.01954150199890137 ],
+              "y" : [ 2.560758590698242 ]
+            }
           }
         ],
         "id" : 1,
@@ -238,8 +273,36 @@
             ],
             "vertices" : 
             {
-              "x" : [ -1.682029366493225 ],
-              "y" : [ -0.3130713403224945 ]
+              "x" : [ -1.604513049125671 ],
+              "y" : [ -2.705002069473267 ]
+            }
+          },
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
+                "bool" : true,
+                "name" : "terminal"
+              }
+            ],
+            "density" : 1,
+            "friction" : 0.2,
+            "id" : 7,
+            "name" : "terminal_fixture",
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.1325398087501526,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ -0.01954150199890137 ],
+              "y" : [ 2.560758590698242 ]
             }
           }
         ],

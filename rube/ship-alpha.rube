@@ -46,6 +46,13 @@
       "displayName" : "portal_to",
       "name" : "portal_to",
       "type" : "string"
+    },
+    
+    {
+      "class" : "fixture",
+      "displayName" : "power_indicator",
+      "name" : "power_indicator",
+      "type" : "bool"
     }
   ],
   "metaworld" : 
@@ -153,17 +160,46 @@
               "x" : [ -0.2252252101898193 ],
               "y" : [ -0.2288564145565033 ]
             }
+          },
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
+                "bool" : true,
+                "name" : "power_indicator"
+              }
+            ],
+            "density" : 1,
+            "friction" : 0.2,
+            "id" : 3,
+            "name" : "power-indicator",
+            "sensor" : true,
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.02969493530690670,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ 0.2796131968498230 ],
+              "y" : [ 0.2848473191261292 ]
+            }
           }
         ],
         "id" : 1,
         "linearVelocity" : 0,
-        "massData-I" : 0.7229629755020142,
+        "massData-I" : 0.7234054803848267,
         "massData-center" : 
         {
-          "x" : 9.644971044053818e-08,
-          "y" : -0.1010096967220306
+          "x" : 0.0004857631865888834,
+          "y" : -0.1003395169973373
         },
-        "massData-mass" : 1.59213113784790,
+        "massData-mass" : 1.594901323318481,
         "name" : "ship-alpha-body",
         "position" : 0,
         "type" : "dynamic"
