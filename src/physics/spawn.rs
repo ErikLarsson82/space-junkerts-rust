@@ -202,8 +202,25 @@ pub(crate) fn spawn_prefab(
     angle: f32,
     marker: impl Bundle,
 ) -> Option<Entity> {
+    spawn_prefab_scaled(commands, asset_server, worlds, id, path, position, angle, 1., marker)
+}
+
+/// spawn_prefab, with the RUBE file drawn and simulated `scale` times as big. The art is stretched, so it is for
+/// trying something out before it has art of its own.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_prefab_scaled(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    worlds: &mut PhysicsWorlds,
+    id: WorldId,
+    path: &str,
+    position: B2vec2,
+    angle: f32,
+    scale: f32,
+    marker: impl Bundle,
+) -> Option<Entity> {
     let entity = commands.spawn_empty().id();
-    let Some(prefab) = worlds.load_prefab(id, entity, path, position, angle) else {
+    let Some(prefab) = worlds.load_prefab(id, entity, path, position, angle, scale) else {
         warn!("{path} needs a body");
         commands.entity(entity).despawn();
         return None;

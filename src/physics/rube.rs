@@ -27,12 +27,27 @@ pub(crate) struct RubeImage {
     pub(crate) size: Vec2,
 }
 
+impl RubeImage {
+    /// The image drawn `scale` times as big, around the body's origin
+    pub(crate) fn scaled(self, scale: f32) -> Self {
+        Self { center: self.center * scale, size: self.size * scale, ..self }
+    }
+}
+
 pub(crate) fn load_json(path: &str) -> Value {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-pub(crate) fn create_body(world: &B2worldPtr<UserData>, json: &Value) -> BodyPtr<UserData> {
+/// The mass of the body of a RUBE file, in kg
+pub(crate) fn prefab_mass(path: &str) -> f32 {
+    let world = B2world::<UserData>::new(B2vec2::new(0., 0.));
+    let body = create_body(&world, &load_json(path)["body"][0], 1.);
+    body.borrow().get_mass()
+}
+
+/// `scale` makes the fixtures that many times as big around the body's origin, with the same density
+pub(crate) fn create_body(world: &B2worldPtr<UserData>, json: &Value, scale: f32) -> BodyPtr<UserData> {
     let body_def = B2bodyDef {
         body_type: match json["type"].as_i64() {
             Some(1) => B2bodyType::B2KinematicBody,
@@ -68,13 +83,13 @@ pub(crate) fn create_body(world: &B2worldPtr<UserData>, json: &Value) -> BodyPtr
 
         if let Some(circle) = fixture.get("circle") {
             let mut shape = B2circleShape::default();
-            shape.m_p = json_vec2(&circle["center"]);
-            shape.base.m_radius = json_f32(&circle["radius"]);
+            shape.m_p = scale * json_vec2(&circle["center"]);
+            shape.base.m_radius = scale * json_f32(&circle["radius"]);
             fixture_def.shape = Some(Rc::new(RefCell::new(shape)));
         } else if let Some(polygon) = fixture.get("polygon") {
             let xs = polygon["vertices"]["x"].as_array().into_iter().flatten();
             let ys = polygon["vertices"]["y"].as_array().into_iter().flatten();
-            let points: Vec<B2vec2> = xs.zip(ys).map(|(x, y)| B2vec2::new(json_f32(x), json_f32(y))).collect();
+            let points: Vec<B2vec2> = xs.zip(ys).map(|(x, y)| scale * B2vec2::new(json_f32(x), json_f32(y))).collect();
             let mut shape = B2polygonShape::default();
             shape.set(&points);
             fixture_def.shape = Some(Rc::new(RefCell::new(shape)));

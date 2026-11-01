@@ -22,7 +22,7 @@ pub(crate) const MAX_PLAYERS: usize = 4;
 pub(crate) const PERSONAL_CAPACITY: u8 = 100;
 
 // Acceleration at full stick while floating, in m/s^2
-const PLAYER_THRUST: f32 = 4.;
+pub(crate) const PLAYER_THRUST: f32 = 4.;
 // Angle from "right" to the direction the astronaut faces in the sprite art (0 = drawn facing right)
 const PLAYER_FACING: f32 = 0.;
 // Fastest the player turns towards where it aims, in rad/s

@@ -4,14 +4,16 @@ use box2d_rs::b2_math::B2vec2;
 use crate::{NATIVE, interact, native_to_world};
 
 mod debug;
+mod hits;
 mod rube;
 mod spawn;
 mod world;
 
 pub(crate) use debug::PhysicsDebug;
-pub(crate) use rube::{circle_with, load_json};
+pub(crate) use rube::{circle_with, load_json, prefab_mass};
 pub(crate) use spawn::{
     ASTEROID_A_PATH, Asteroid, AsteroidA, CARGO_MODULE_PATH, CargoModule, RawMaterial, prefab_sprite, spawn_player, spawn_prefab,
+    spawn_prefab_scaled,
 };
 pub(crate) use world::{InWorld, InteractableDef, LinkKind, PhysicsWorld, PhysicsWorlds, UserData, WorldId};
 

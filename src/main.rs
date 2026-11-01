@@ -10,6 +10,7 @@ mod inventory;
 mod physics;
 mod player;
 mod power;
+mod smash;
 mod storage;
 mod terminal;
 mod tools;
@@ -98,6 +99,7 @@ fn main() {
                 power::PowerPlugin,
                 derelict::DerelictPlugin,
                 welder::WelderPlugin,
+                smash::SmashPlugin,
             )
         )
         .add_systems(Startup, spawn_hud)

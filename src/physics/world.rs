@@ -17,6 +17,7 @@ use crate::interact::Action;
 
 use super::{
     debug::{DebugDrawBuffer, attach_debug_draw},
+    hits::{HitLog, attach_hit_log},
     rube::{
         RubeAction, RubeImage, create_body, interactables_json, json_custom_bool, json_f32, json_vec2, load_json,
         power_indicators_json, rube_derelict_image, rube_image,
@@ -200,6 +201,8 @@ pub(crate) struct PhysicsWorld {
     /// The image in the world file, drawn behind everything in this world
     pub(crate) backdrop: Option<RubeImage>,
     pub(crate) debug_draw: Rc<RefCell<DebugDrawBuffer>>,
+    /// How hard bodies hit each other in the last step
+    pub(crate) hits: Rc<RefCell<HitLog>>,
     velocity_iterations: i32,
     position_iterations: i32,
 }
@@ -234,7 +237,7 @@ impl PhysicsWorld {
                 });
                 continue;
             }
-            let body = create_body(&world, body_json);
+            let body = create_body(&world, body_json, 1.);
             area = area.union_point(to_vec2(body.borrow().get_position()));
             for (circle, action) in interactables_json(body_json) {
                 // A portal in a world file leads back out
@@ -254,6 +257,7 @@ impl PhysicsWorld {
         }
 
         let debug_draw = attach_debug_draw(&world);
+        let hits = attach_hit_log(&world);
 
         Self {
             name: name.to_owned(),
@@ -267,6 +271,7 @@ impl PhysicsWorld {
             area,
             backdrop: rube_image(&json),
             debug_draw,
+            hits,
             velocity_iterations: json["velocityIterations"].as_i64().unwrap_or(8) as i32,
             position_iterations: json["positionIterations"].as_i64().unwrap_or(3) as i32,
         }
@@ -432,7 +437,22 @@ impl PhysicsWorld {
         link
     }
 
+    /// Makes the body of `entity` weigh `mass` kg, spread over its fixtures the way it was
+    pub(crate) fn set_mass(&self, entity: Entity, mass: f32) {
+        let Some(body) = self.bodies.get(&entity) else {
+            return;
+        };
+        let mut body = body.borrow_mut();
+        let factor = mass / body.get_mass();
+        for fixture in body.get_fixture_list().iter() {
+            let density = fixture.borrow().get_density();
+            fixture.borrow_mut().set_density(density * factor);
+        }
+        body.reset_mass_data();
+    }
+
     pub(crate) fn step(&self, dt: f32) {
+        self.hits.borrow_mut().0.clear();
         self.world.borrow_mut().step(dt, self.velocity_iterations, self.position_iterations);
     }
 }
@@ -470,7 +490,8 @@ impl PhysicsWorlds {
         id
     }
 
-    /// Adds the body of a RUBE file to a world, as the body of `entity`. Prefabs are authored around the origin.
+    /// Adds the body of a RUBE file to a world, as the body of `entity`. Prefabs are authored around the origin,
+    /// and `scale` makes everything in it that many times as big around the origin.
     /// A portal on the body gets a new world of its own to lead into, made from the file it names.
     pub(crate) fn load_prefab(
         &mut self,
@@ -479,21 +500,25 @@ impl PhysicsWorlds {
         path: &str,
         position: B2vec2,
         angle: f32,
+        scale: f32,
     ) -> Option<Prefab> {
         let json = load_json(path);
-        let image = rube_image(&json);
-        let derelict_image = rube_derelict_image(&json);
+        let image = rube_image(&json).map(|image| image.scaled(scale));
+        let derelict_image = rube_derelict_image(&json).map(|image| image.scaled(scale));
         let body_json = json["body"].get(0)?;
         let interactables = interactables_json(body_json)
             .filter_map(|(circle, action)| {
-                InteractableDef::new(circle, action, |name| Some(self.create_inside(name, id)))
+                let mut interactable = InteractableDef::new(circle, action, |name| Some(self.create_inside(name, id)))?;
+                interactable.center = scale * interactable.center;
+                interactable.radius *= scale;
+                Some(interactable)
             })
             .collect();
 
-        let power_indicators = power_indicators_json(body_json).collect();
+        let power_indicators = power_indicators_json(body_json).map(|center| scale * center).collect();
 
         let world = self.get_mut(id);
-        let body = create_body(&world.world, body_json);
+        let body = create_body(&world.world, body_json, scale);
         body.borrow_mut().set_transform(position, angle);
         // So whatever touches the body can tell which entity it touched
         let mut data = body.borrow().get_user_data().unwrap_or_default();
