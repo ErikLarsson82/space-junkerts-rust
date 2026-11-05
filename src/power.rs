@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use box2d_rs::b2_body::BodyPtr;
 
 use crate::{
-    FreeMode,
+    FreePower,
     interact::{BatteryCharge, Interactable},
     physics::{ART_PIXELS_PER_METER, InWorld, LinkKind, PIXELS_PER_METER, PhysicsWorlds, UserData, WorldId},
     player::{Equipment, Player},
@@ -22,8 +22,12 @@ const INDICATOR_OFF: Srgba = Srgba::BLACK;
 // One pulse from off to on and back
 const PULSE_SECONDS: f32 = 1.;
 
-// A battery in an astronaut's hands powers the modules whose middle is this close to hers, in meters
+// A battery in an astronaut's hands powers the modules whose middle is this close to hers, in meters, and charges the
+// astronauts this close
 const HANDHELD_RANGE: f32 = 1.5;
+// How fast a battery in an astronaut's hands charges each other astronaut in range, in charge per second. Quickly, so
+// standing close tops them up.
+const SHARE_PER_SECOND: f32 = 50.;
 // How much charge each module that runs on a battery takes from it, per second.
 // The battery an astronaut carries holds 100, and lasts 200 s for one module.
 const HANDHELD_DRAIN_PER_SECOND: f32 = 0.5;
@@ -77,7 +81,7 @@ pub(crate) fn distribute_power(
     portals: Query<&Interactable>,
     mut on_board: Query<(Entity, &InWorld, &mut BatteryCharge)>,
     mut players: Query<(Entity, &mut Player, &InWorld, &Transform)>,
-    free: Res<FreeMode>,
+    free: Res<FreePower>,
 ) {
     // What each source powers first, before power goes along tethers. On-board batteries come first, so a module
     // runs on its own battery when it has one with charge.
@@ -161,7 +165,7 @@ pub(crate) fn distribute_power(
             }
             Source::Handheld(player) => {
                 if let Ok((_, mut player, ..)) = players.get_mut(player) {
-                    player.power = (player.power as u32).saturating_sub(whole) as u8;
+                    player.power = player.power.saturating_sub(whole.min(u16::MAX as u32) as u16);
                 }
             }
         }
@@ -193,6 +197,47 @@ fn pulse_power_indicators(
     }
 }
 
+/// An astronaut with the battery in its hands charges the batteries of the other astronauts in range from its own, up
+/// to full, for as long as it has charge. With free power its own doesn't go down.
+fn share_handheld_power(
+    time: Res<Time>,
+    free: Res<FreePower>,
+    // Charge each astronaut is due that is less than a whole unit yet
+    mut due: Local<HashMap<Entity, f32>>,
+    mut players: Query<(Entity, &mut Player, &InWorld, &Transform)>,
+) {
+    let holders: Vec<(Entity, WorldId, Vec2)> = players.iter()
+        .filter(|(_, player, ..)| player.in_hands == Some(Equipment::Battery) && player.power > 0)
+        .map(|(entity, _, in_world, transform)| (entity, in_world.0, transform.translation.truncate()))
+        .collect();
+    for (holder, world, position) in holders {
+        let in_range: Vec<Entity> = players.iter()
+            .filter(|(entity, player, in_world, transform)| {
+                *entity != holder
+                    && in_world.0 == world
+                    && player.room() > 0
+                    && transform.translation.truncate().distance(position) < HANDHELD_RANGE * PIXELS_PER_METER
+            })
+            .map(|(entity, ..)| entity)
+            .collect();
+        for receiver in in_range {
+            let Ok([(.., mut giver, _, _), (.., mut taker, _, _)]) = players.get_many_mut([holder, receiver]) else {
+                continue;
+            };
+            let owed = due.entry(receiver).or_default();
+            *owed += SHARE_PER_SECOND * time.delta_secs();
+            let available = if free.0 { u16::MAX } else { giver.power };
+            let whole = (*owed as u16).min(taker.room()).min(available);
+            taker.power += whole;
+            if !free.0 {
+                giver.power -= whole;
+            }
+            // What couldn't be given isn't saved up for later
+            *owed = (*owed - whole as f32).min(1.);
+        }
+    }
+}
+
 /// A faint ring round each astronaut whose battery is giving power, as far as it reaches
 fn draw_handheld_range(players: Query<(&Player, &Transform)>, mut gizmos: Gizmos) {
     for (player, transform) in &players {
@@ -206,6 +251,6 @@ pub struct PowerPlugin;
 
 impl Plugin for PowerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (distribute_power, pulse_power_indicators, draw_handheld_range));
+        app.add_systems(Update, (distribute_power, share_handheld_power, pulse_power_indicators, draw_handheld_range));
     }
 }

@@ -2,6 +2,7 @@ use bevy::{audio::Volume, camera::visibility::RenderLayers, input::InputSystems,
 
 mod audio;
 mod backdrop;
+mod battery_indicator;
 mod bullets;
 mod camera;
 mod claw;
@@ -80,10 +81,14 @@ struct Controller(Entity);
 #[derive(Resource, PartialEq)]
 struct Sandbox(bool);
 
-/// Free mode, for getting things without playing for them: crafting and upgrades cost nothing, a construction site is
-/// built as soon as it is placed, and batteries don't drain. Works in every mode, toggled with P.
+/// Free mode, for getting things without playing for them: crafting and upgrades cost nothing, and a construction site
+/// is built as soon as it is placed. Works in every mode, toggled with P.
 #[derive(Resource, Default)]
 struct FreeMode(bool);
+
+/// Free power: batteries don't drain, so tools, modules and sharing use up nothing. Works in every mode, toggled with O.
+#[derive(Resource, Default)]
+struct FreePower(bool);
 
 /// For trying out several players with fewer controllers: every player is there from the start, standing still until a
 /// controller takes it over. Turned on with `cargo run -- --all-players`.
@@ -105,6 +110,7 @@ fn main() {
         .insert_resource(Sandbox(sandbox))
         .insert_resource(AllPlayers(std::env::args().any(|arg| arg == "--all-players")))
         .init_resource::<FreeMode>()
+        .init_resource::<FreePower>()
         .add_plugins(DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
@@ -147,6 +153,7 @@ fn main() {
                 drill_station::DrillStationPlugin,
                 spacecraft::SpacecraftPlugin,
                 particles::ParticlesPlugin,
+                battery_indicator::BatteryIndicatorPlugin,
             )
         )
         .add_systems(Startup, spawn_hud)
@@ -155,6 +162,7 @@ fn main() {
         .add_systems(Update, (
             toggle_fullscreen,
             toggle_free_mode,
+            toggle_free_power,
             on_resize_system,
         ))
         .run();
@@ -268,6 +276,13 @@ fn toggle_free_mode(keys: Res<ButtonInput<KeyCode>>, mut free: ResMut<FreeMode>)
     if keys.just_pressed(KeyCode::KeyP) {
         free.0 = !free.0;
         info!("Free mode {}", if free.0 { "on: nothing costs anything" } else { "off" });
+    }
+}
+
+fn toggle_free_power(keys: Res<ButtonInput<KeyCode>>, mut free: ResMut<FreePower>) {
+    if keys.just_pressed(KeyCode::KeyO) {
+        free.0 = !free.0;
+        info!("Free power {}", if free.0 { "on: batteries don't drain" } else { "off" });
     }
 }
 

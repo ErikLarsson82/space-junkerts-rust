@@ -9,7 +9,8 @@ use std::{collections::HashMap, f32::consts::FRAC_PI_2};
 use bevy::prelude::*;
 
 use crate::{
-    ControllerInput,
+    ControllerInput, FreePower,
+    battery_indicator::BatteryEmpty,
     enemy::EnemyShip,
     particles::{BULLET_GLANCE, BULLET_HIT, Burst},
     physics::{self, InWorld, PhysicsWorlds, WorldId, meters_to_world, prefab_mass, to_b2, to_vec2},
@@ -27,6 +28,8 @@ const BULLET_PUSH_SPEED: f32 = 1.5;
 const RIFLE_FIRE_SECONDS: f32 = 0.2;
 // In m/s, on top of the speed of the astronaut
 const RIFLE_BULLET_SPEED: f32 = 10.;
+// How much of the astronaut's battery each bullet of the auto rifle uses
+const RIFLE_POWER_PER_BULLET: f32 = 2.;
 // A bullet starts this far in front of the middle of the astronaut, in meters, past the end of the rifle
 const RIFLE_MUZZLE: f32 = 0.4;
 
@@ -140,15 +143,24 @@ fn fire_rifles(
     worlds: NonSend<PhysicsWorlds>,
     // When each astronaut can fire again, in seconds since the start
     mut ready_at: Local<HashMap<Entity, f32>>,
-    players: Query<(Entity, &Player, &InWorld, &ControllerInput)>,
+    mut players: Query<(Entity, &mut Player, &InWorld, &ControllerInput)>,
     mut fired: MessageWriter<RifleFired>,
+    mut tried_empty: MessageWriter<BatteryEmpty>,
+    free: Res<FreePower>,
 ) {
     let now = time.elapsed_secs();
-    for (entity, player, in_world, controller_input) in &players {
+    for (entity, mut player, in_world, controller_input) in &mut players {
         if player.in_hands != Some(Equipment::AutoRifle) || !controller_input.use_held {
             continue;
         }
         if ready_at.get(&entity).is_some_and(|ready| now < *ready) {
+            continue;
+        }
+        // Each bullet takes its charge from the astronaut's battery
+        if !player.use_power(RIFLE_POWER_PER_BULLET, free.0) {
+            if controller_input.use_pressed {
+                tried_empty.write(BatteryEmpty(entity));
+            }
             continue;
         }
         let Some(body) = worlds.get(in_world.0).bodies.get(&entity) else {

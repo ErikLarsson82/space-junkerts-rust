@@ -1,6 +1,6 @@
 //! The screen of a terminal, drawn with ratatui on top of the minimap
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use bevy::{prelude::*, ui::widget::NodeImageMode};
 use bevy_tui_texture::{
@@ -25,8 +25,8 @@ use crate::{
     enemy::DistressCall,
     interact::{BatteryCharge, Interactable, ON_BOARD_CAPACITY},
     inventory::{CargoInventory, equipment_name},
-    physics::{InWorld, PhysicsWorlds, RawMaterial, ShipAlpha, WorldId, world_to_meters},
-    player::{PERSONAL_CAPACITY, Player, PlayerParts},
+    physics::{InWorld, PIXELS_PER_METER, PhysicsWorlds, RawMaterial, ShipAlpha, WorldId, world_to_meters},
+    player::{Player, PlayerParts},
     power::Powered,
     spacecraft::{self, Fuel, Spacecraft, SpacecraftPart, Victory},
     storage::{ASTRONAUT_CAPACITY_PER_UPGRADE, RawStorage},
@@ -35,8 +35,15 @@ use crate::{
 // Height of a character on the screen, in pixels
 const FONT_PX: u32 = 24;
 
-// How fast charge moves from one battery to the other, in charge per second
+// How fast charge moves from an astronaut's battery to an on-board battery, in charge per second. The other way it
+// charges to full in FULL_CHARGE_SECONDS.
 const CHARGE_RATE: f32 = 10.;
+// While an astronaut works the Recharge astronauts screen, the astronauts this close to it charge from the on-board
+// battery, in meters. The circle shows how far it reaches.
+const RECHARGE_RADIUS: f32 = 2.;
+// An astronaut's battery charges to full from an on-board battery in this long, however much it needs, see FullCharge
+const FULL_CHARGE_SECONDS: f32 = 1.5;
+const RECHARGE_COLOR: Color = Color::srgba(0x9b as f32 / 255., 0xbc as f32 / 255., 0x0f as f32 / 255., 0.6);
 
 /// A list of choices on the screen
 #[derive(Clone, Copy, PartialEq)]
@@ -62,6 +69,9 @@ enum Menu {
     BuildSpacecraft,
     /// What the spacecraft still needs, and travelling away in it once it has it all
     SpaceTravel,
+    /// Recharges the batteries of the astronauts round the one working the terminal, from the on-board battery, for as
+    /// long as it is open, see recharge_astronauts. Has no entries, back stops it.
+    Recharge,
 }
 
 /// Which battery is being charged, from the other one
@@ -207,6 +217,7 @@ impl Menu {
                 ("Upgrade astronaut", Command::Open(Menu::Upgrade)),
                 ("Build spacecraft", Command::Open(Menu::BuildSpacecraft)),
                 ("Space travel", Command::Open(Menu::SpaceTravel)),
+                ("Recharge astronauts", Command::Open(Menu::Recharge)),
                 ("Camera", Command::Open(Menu::Camera)),
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
                 ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
@@ -219,6 +230,7 @@ impl Menu {
                 ("Upgrade", Command::Open(Menu::Upgrade)),
                 ("Build spacecraft", Command::Open(Menu::BuildSpacecraft)),
                 ("Space travel", Command::Open(Menu::SpaceTravel)),
+                ("Recharge astronauts", Command::Open(Menu::Recharge)),
                 ("Camera", Command::Open(Menu::Camera)),
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
                 ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
@@ -251,7 +263,8 @@ impl Menu {
             | Menu::Camera
             | Menu::Pilot
             | Menu::BuildSpacecraft
-            | Menu::SpaceTravel => &[],
+            | Menu::SpaceTravel
+            | Menu::Recharge => &[],
         }
     }
 }
@@ -270,6 +283,8 @@ pub(crate) struct TerminalScreen {
     /// The ship module the terminal is in, with a RawStorage
     module: Option<Entity>,
     charging: Option<Charge>,
+    /// While charging the personal battery from the on-board one
+    full_charge: Option<FullCharge>,
     /// Charge that is due to move but is less than a whole unit yet
     charge_due: f32,
     /// How the last task went, shown under the menu until the player does something else
@@ -286,6 +301,7 @@ impl Default for TerminalScreen {
             battery: None,
             module: None,
             charging: None,
+            full_charge: None,
             charge_due: 0.,
             message: None,
         }
@@ -601,9 +617,10 @@ fn charge_batteries(
     for (mut screen, mut player) in &mut players {
         let Some(charge) = screen.charging.filter(|_| screen.open) else {
             // Only written when it differs, since writing marks the screen as changed, see show_terminals
-            if screen.charging.is_some() || screen.charge_due != 0. {
+            if screen.charging.is_some() || screen.charge_due != 0. || screen.full_charge.is_some() {
                 screen.charging = None;
                 screen.charge_due = 0.;
+                screen.full_charge = None;
             }
             continue;
         };
@@ -612,25 +629,36 @@ fn charge_batteries(
         };
         // The charge in the battery it comes from, and the charge and capacity of the one it goes to
         let (from, to, capacity) = match charge {
-            Charge::Personal => (on_board.0, player.power as u32, PERSONAL_CAPACITY as u32),
+            Charge::Personal => (on_board.0, player.power as u32, player.capacity() as u32),
             Charge::OnBoard => (player.power as u32, on_board.0, ON_BOARD_CAPACITY),
         };
         if from == 0 || to >= capacity {
             screen.charging = None;
+            screen.full_charge = None;
             continue;
         }
 
-        screen.charge_due += CHARGE_RATE * time.delta_secs();
-        let moved = (screen.charge_due as u32).min(from).min(capacity - to);
-        screen.charge_due -= moved as f32;
-        // Never more than the personal battery has, or has room for, so it fits in its u8
+        let wanted = match charge {
+            Charge::Personal => {
+                let full_charge = screen.full_charge.get_or_insert_with(|| FullCharge::new(&player));
+                full_charge.step(&player, time.delta_secs()) as u32
+            }
+            Charge::OnBoard => {
+                screen.charge_due += CHARGE_RATE * time.delta_secs();
+                let wanted = screen.charge_due as u32;
+                screen.charge_due -= wanted as f32;
+                wanted
+            }
+        };
+        let moved = wanted.min(from).min(capacity - to);
+        // Never more than the personal battery has, or has room for, so it fits in its u16
         match charge {
             Charge::Personal => {
                 on_board.0 -= moved;
-                player.power += moved as u8;
+                player.power += moved as u16;
             }
             Charge::OnBoard => {
-                player.power -= moved as u8;
+                player.power -= moved as u16;
                 on_board.0 += moved;
             }
         }
@@ -638,9 +666,10 @@ fn charge_batteries(
 }
 
 fn draw_terminals(
-    players: Query<(&TerminalScreen, &Player, &RawStorage, &PlayerParts, &Upgrades, &ControllerInput)>,
+    players: Query<(&TerminalScreen, &Player, &RawStorage, &PlayerParts, &Upgrades, &ControllerInput, &InWorld)>,
     mut terminals: Query<&mut Tui, With<TerminalUi>>,
     batteries: Query<&BatteryCharge>,
+    on_board: Query<(&InWorld, &BatteryCharge)>,
     storages: Query<&RawStorage>,
     powered: Query<(), With<Powered>>,
     interactables: Query<(&Interactable, Option<&ChildOf>)>,
@@ -656,7 +685,7 @@ fn draw_terminals(
     let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
     // An astronaut tethered to a module isn't one, so what it carries isn't fuel
     let ice_in = |entity| storages.get(entity).ok().filter(|_| !players.contains(entity)).map(|stored| stored.count(RawMaterial::Ice));
-    for (screen, player, carried, parts, upgrades, controller_input) in &players {
+    for (screen, player, carried, parts, upgrades, controller_input, in_world) in &players {
         let Some(tui) = parts.terminal.and_then(|terminal| terminals.get_mut(terminal).ok()) else {
             continue;
         };
@@ -674,6 +703,10 @@ fn draw_terminals(
                 draw_inventory(tui, "Ship module inventory", stored);
             }
             Menu::Pilot => draw_pilot(tui, screen.module.is_some(), controller_input.ship_thrust > 0.),
+            Menu::Recharge => {
+                let charge = on_board.iter().find(|(battery_world, _)| battery_world.0 == in_world.0);
+                draw_recharge(tui, charge.map(|(_, charge)| charge.0));
+            }
             _ => {
                 let stored = screen.module.and_then(|module| storages.get(module).ok());
                 let drill_station = screen.module.and_then(|module| drill_stations.get(module).ok());
@@ -827,6 +860,7 @@ fn draw_terminal(
             Menu::Upgrade => "Upgrade astronaut",
             Menu::BuildSpacecraft => "Build spacecraft",
             Menu::SpaceTravel => "Space travel",
+            Menu::Recharge => "Recharge astronauts",
             _ => "Terminal",
         };
         let menu = Paragraph::new(lines).block(Block::bordered().title(title));
@@ -843,7 +877,8 @@ fn draw_terminal(
             // A gauge for each battery
             let [personal_area, on_board_area] =
                 Layout::vertical([Constraint::Length(3), Constraint::Length(3)]).areas(details_area);
-            frame.render_widget(battery_gauge("Personal battery", player.power as u32, PERSONAL_CAPACITY as u32), personal_area);
+            let gauge = battery_gauge("Personal battery", player.power as u32, player.capacity() as u32);
+            frame.render_widget(gauge, personal_area);
             frame.render_widget(battery_gauge("On-board battery", on_board.0, ON_BOARD_CAPACITY), on_board_area);
         }
         if let Some(needs) = needs {
@@ -881,11 +916,93 @@ fn needs(title: &str, cost: &[(RawMaterial, u32)], stored: Option<&RawStorage>) 
     Paragraph::new(lines).block(Block::bordered().title(title.to_string()))
 }
 
+/// What the Recharge astronauts screen does, and how much the on-board battery has left. `on_board` is None when the
+/// module has no on-board battery.
+fn draw_recharge(mut tui: Mut<Tui>, on_board: Option<u32>) {
+    tui.draw(|frame| {
+        let block = Block::bordered().title("Recharge astronauts");
+        let inside = block.inner(frame.area());
+        frame.render_widget(block, frame.area());
+        let Some(charge) = on_board else {
+            frame.render_widget(Paragraph::new("No on-board battery."), inside);
+            return;
+        };
+        let [text_area, gauge_area] = Layout::vertical([Constraint::Length(3), Constraint::Length(3)]).areas(inside);
+        let text = if charge == 0 { "The on-board battery is empty." } else { "Charging the astronauts in the circle." };
+        frame.render_widget(Paragraph::new(vec![Line::from(text), Line::from("Back stops charging.")]), text_area);
+        frame.render_widget(battery_gauge("On-board battery", charge, ON_BOARD_CAPACITY), gauge_area);
+    });
+}
+
+/// An astronaut's battery charging to full from an on-board battery. It takes FULL_CHARGE_SECONDS however much it
+/// needs, starting slowly, speeding up and slowing down again at the end.
+#[derive(Clone, Copy)]
+struct FullCharge {
+    /// The charge it started at
+    from: u16,
+    seconds: f32,
+}
+
+impl FullCharge {
+    fn new(player: &Player) -> Self {
+        Self { from: player.power, seconds: 0. }
+    }
+
+    /// How much to add to the player's battery this frame, `seconds` long, to keep up with the curve
+    fn step(&mut self, player: &Player, seconds: f32) -> u16 {
+        self.seconds += seconds;
+        let t = (self.seconds / FULL_CHARGE_SECONDS).min(1.);
+        let eased = t * t * (3. - 2. * t);
+        let capacity = player.capacity().max(self.from) as f32;
+        let goal = self.from as f32 + (capacity - self.from as f32) * eased;
+        (goal.round() as u16).saturating_sub(player.power)
+    }
+}
+
+/// While an astronaut works the Recharge astronauts screen of a terminal with power, every astronaut within
+/// RECHARGE_RADIUS of it, itself too, charges to full from the on-board battery of the module it is in, see
+/// FullCharge. A circle shows how far it reaches.
+fn recharge_astronauts(
+    time: Res<Time>,
+    // The astronauts charging, from when they came within reach
+    mut charging: Local<HashMap<Entity, FullCharge>>,
+    mut players: Query<(Entity, &TerminalScreen, &InWorld, &Transform, &mut Player)>,
+    mut batteries: Query<(&InWorld, &mut BatteryCharge)>,
+    powered: Query<(), With<Powered>>,
+    mut gizmos: Gizmos,
+) {
+    let reach = RECHARGE_RADIUS * PIXELS_PER_METER;
+    let operators: Vec<(WorldId, Vec2)> = players.iter()
+        .filter(|(_, screen, ..)| screen.open && screen.menu == Menu::Recharge && !screen.shows_power_off(&powered))
+        .map(|(_, _, in_world, transform, _)| (in_world.0, transform.translation.truncate()))
+        .collect();
+    let mut in_reach = Vec::new();
+    for (world, center) in operators {
+        gizmos.circle_2d(center, reach, RECHARGE_COLOR);
+        let Some((_, mut battery)) = batteries.iter_mut().find(|(battery_world, _)| battery_world.0 == world) else {
+            continue;
+        };
+        for (entity, _, in_world, transform, mut player) in &mut players {
+            if in_world.0 != world || transform.translation.truncate().distance(center) > reach {
+                continue;
+            }
+            in_reach.push(entity);
+            let charge = charging.entry(entity).or_insert_with(|| FullCharge::new(&player));
+            let added = (charge.step(&player, time.delta_secs()) as u32).min(battery.0);
+            player.power += added as u16;
+            battery.0 -= added;
+        }
+    }
+    // One that comes back starts over
+    charging.retain(|entity, _| in_reach.contains(entity));
+}
+
 fn battery_gauge(title: &str, charge: u32, capacity: u32) -> Gauge<'_> {
     Gauge::default()
         .block(Block::bordered().title(title))
         .gauge_style(Style::new().green())
-        .ratio(charge as f64 / capacity as f64)
+        // A personal battery can be over its capacity after the battery is put away, see Player::power
+        .ratio((charge as f64 / capacity as f64).min(1.))
         .label(format!("{charge} / {capacity}"))
 }
 
@@ -900,6 +1017,7 @@ impl Plugin for TerminalScreenPlugin {
                 show_terminals,
                 choose_in_terminals,
                 charge_batteries.after(choose_in_terminals),
+                recharge_astronauts.after(choose_in_terminals),
                 stretch_terminal,
                 draw_terminals.in_set(TerminalSystemSet::Render),
             ));

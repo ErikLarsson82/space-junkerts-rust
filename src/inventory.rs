@@ -230,7 +230,7 @@ fn stock_starting_cargo(
     if !sandbox.0 {
         let (drill, claw) = (Item::Equipment(Equipment::Drill), Item::Equipment(Equipment::Claw));
         let rifle = Item::Equipment(Equipment::AutoRifle);
-        for (slot, item) in equipment.0.iter_mut().zip([drill, drill, claw, claw, rifle]) {
+        for (slot, item) in equipment.0.iter_mut().zip([drill, drill, claw, claw, rifle, rifle]) {
             *slot = Some(item);
         }
         return;
@@ -242,6 +242,7 @@ fn stock_starting_cargo(
     equipment.0[4] = Some(Item::Equipment(Equipment::Claw));
     equipment.0[5] = Some(Item::Equipment(Equipment::Claw));
     equipment.0[6] = Some(Item::Equipment(Equipment::AutoRifle));
+    equipment.0[7] = Some(Item::Equipment(Equipment::AutoRifle));
 
     // In the same cargo spot if there is only one
     let mut materials = cargos.next().unwrap_or(equipment);

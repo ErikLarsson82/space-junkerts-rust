@@ -21,7 +21,9 @@ pub(crate) const ASTRONAUT_PATH: &str = "assets/astronaut.json";
 pub(crate) const MAX_PLAYERS: usize = 4;
 
 /// The battery an astronaut carries is full at this charge
-pub(crate) const PERSONAL_CAPACITY: u8 = 100;
+pub(crate) const PERSONAL_CAPACITY: u16 = 100;
+// With the battery in its hands, an astronaut's battery holds this many times as much, see Player::capacity
+const HANDHELD_CAPACITY_FACTOR: u16 = 4;
 
 // Acceleration at full stick while floating, in m/s^2
 pub(crate) const PLAYER_THRUST: f32 = 4.;
@@ -91,7 +93,11 @@ pub(crate) struct Player {
     pub(crate) equipment_slots: usize,
     /// What is in its hands is being used, see use_tool
     pub(crate) active: bool,
-    pub(crate) power: u8,
+    /// The charge of the battery the astronaut carries, up to its capacity. Tools use it up, see use_power. It can be
+    /// over the capacity after the battery is put away, and then nothing charges it until it is below.
+    pub(crate) power: u16,
+    /// Charge used but not yet taken from `power`, less than a unit, see use_power
+    power_owed: f32,
     /// How long the current animation frame has been shown
     frame_seconds: f32,
 }
@@ -108,8 +114,38 @@ impl Player {
             equipment_slots: STARTING_EQUIPMENT_SLOTS,
             active: false,
             power,
+            power_owed: 0.,
             frame_seconds: 0.,
         }
+    }
+
+    /// Uses `amount` of the battery's charge, which can be part of a unit, as a running tool uses a little every frame.
+    /// False when the battery is empty, and then nothing is used. In free mode nothing is used up.
+    pub(crate) fn use_power(&mut self, amount: f32, free: bool) -> bool {
+        if self.power == 0 {
+            return false;
+        }
+        if !free {
+            self.power_owed += amount;
+            let whole = (self.power_owed as u16).min(self.power);
+            self.power -= whole;
+            self.power_owed -= whole as f32;
+        }
+        true
+    }
+
+    /// How much charge its battery holds: PERSONAL_CAPACITY, and HANDHELD_CAPACITY_FACTOR times as much with the
+    /// battery in its hands
+    pub(crate) fn capacity(&self) -> u16 {
+        match self.in_hands {
+            Some(Equipment::Battery) => PERSONAL_CAPACITY * HANDHELD_CAPACITY_FACTOR,
+            _ => PERSONAL_CAPACITY,
+        }
+    }
+
+    /// How much more charge its battery has room for
+    pub(crate) fn room(&self) -> u16 {
+        self.capacity().saturating_sub(self.power)
     }
 
     /// Picks up a piece of equipment into the hands, if there is a slot free for it

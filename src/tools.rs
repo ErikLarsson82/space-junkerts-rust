@@ -6,7 +6,8 @@ use bevy::prelude::*;
 use box2d_rs::{b2_body::{B2bodyType, BodyPtr}, b2_math::B2vec2};
 
 use crate::{
-    ControllerInput,
+    ControllerInput, FreePower,
+    battery_indicator::BatteryEmpty,
     physics::{
         self, ASTEROID_A_PATH, Asteroid, AsteroidA, InWorld, LinkKind, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds,
         RawMaterial, UserData, WorldId, meters_to_world, spawn_prefab, to_b2, to_vec2,
@@ -77,6 +78,11 @@ const TETHER_COLOR: Color = Color::srgb(0.9, 0.9, 0.7);
 // A tether turns this color as it strains towards snapping
 const TETHER_STRAINED_COLOR: Color = Color::srgb(1., 0.15, 0.1);
 
+// How much of the astronaut's battery the drill and the claw use each second they run. A full battery holds
+// PERSONAL_CAPACITY, see player.rs.
+const DRILL_POWER_PER_SECOND: f32 = 2.8;
+const CLAW_POWER_PER_SECOND: f32 = 3.;
+
 /// What draw_tool_effects shows for a player, in bevy world units
 #[derive(Component, Default)]
 pub(crate) struct ToolEffects {
@@ -122,16 +128,32 @@ fn from_body(body: &BodyPtr<UserData>, point: Vec2) -> B2vec2 {
 
 /// Right trigger uses what is in the player's hands: the drill runs while it is held, the EMP goes off and the
 /// tether is tied when it is pressed, and empty hands hold on to what is in front of them while it is held.
+/// The drill and the claw run on the astronaut's battery, and don't run while it is empty.
 /// The welder is in welder.rs.
 fn use_tools(
+    time: Res<Time>,
+    free: Res<FreePower>,
     mut worlds: NonSendMut<PhysicsWorlds>,
     mut players: Query<(Entity, &mut Player, &InWorld, &Transform, &ControllerInput, &mut ToolEffects)>,
+    mut tried_empty: MessageWriter<BatteryEmpty>,
 ) {
     for (entity, mut player, in_world, transform, controller_input, mut effects) in &mut players {
-        use_tool(worlds.get_mut(in_world.0), entity, &mut player, transform, controller_input, &mut effects);
+        let world = worlds.get_mut(in_world.0);
+        let power = Power { seconds: time.delta_secs(), free: free.0 };
+        if use_tool(world, entity, &mut player, transform, controller_input, &mut effects, power) {
+            tried_empty.write(BatteryEmpty(entity));
+        }
     }
 }
 
+/// How long this frame took, for the charge the tools use, and whether that is free
+#[derive(Clone, Copy)]
+struct Power {
+    seconds: f32,
+    free: bool,
+}
+
+/// Gives true when the player pressed the trigger for a tool that runs on its battery, and it is empty
 fn use_tool(
     world: &mut PhysicsWorld,
     entity: Entity,
@@ -139,9 +161,10 @@ fn use_tool(
     transform: &Transform,
     controller_input: &ControllerInput,
     effects: &mut ToolEffects,
-) {
+    power: Power,
+) -> bool {
     let Some(body) = world.bodies.get(&entity).cloned() else {
-        return;
+        return false;
     };
 
     if player.in_hands == Some(Equipment::Tether) && controller_input.use_pressed {
@@ -162,7 +185,7 @@ fn use_tool(
         world.release(entity);
     }
 
-    let active = match player.in_hands {
+    let mut active = match player.in_hands {
         // Grabbing, see grab above
         None => controller_input.use_held,
         Some(Equipment::Battery | Equipment::Schematic | Equipment::Tether | Equipment::AutoRifle) => false,
@@ -176,9 +199,20 @@ fn use_tool(
             player.active || controller_input.use_pressed
         }
     };
+    let power_per_second = match player.in_hands {
+        Some(Equipment::Drill) => DRILL_POWER_PER_SECOND,
+        Some(Equipment::Claw) => CLAW_POWER_PER_SECOND,
+        _ => 0.,
+    };
+    let mut tried_empty = false;
+    if active && power_per_second > 0. && !player.use_power(power_per_second * power.seconds, power.free) {
+        active = false;
+        tried_empty = controller_input.use_pressed;
+    }
     if player.active != active {
         player.active = active;
     }
+    tried_empty
 }
 
 /// Without a tether, ties one to what is in front of the player, with the other end on the player.
