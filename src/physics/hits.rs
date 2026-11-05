@@ -4,6 +4,8 @@ use std::{cell::RefCell, rc::Rc};
 
 use bevy::prelude::*;
 use box2d_rs::{
+    b2_body::BodyPtr,
+    b2_collision::B2worldManifold,
     b2_contact::B2contactDynTrait,
     b2_fixture::FixturePtr,
     b2_world::B2worldPtr,
@@ -19,6 +21,18 @@ pub(crate) struct Hit {
     pub(crate) b: Option<Entity>,
     /// How hard, in N·s: the momentum it took to keep them apart, over all the points they touch at
     pub(crate) impulse: f32,
+    /// Where they touch, in meters: the middle of the points they touch at
+    pub(crate) point: Vec2,
+    /// The two bodies, a and b
+    bodies: [BodyPtr<UserData>; 2],
+}
+
+impl Hit {
+    /// It is between these two bodies, either way round
+    pub(super) fn is_between(&self, one: &BodyPtr<UserData>, other: &BodyPtr<UserData>) -> bool {
+        let [a, b] = &self.bodies;
+        Rc::ptr_eq(a, one) && Rc::ptr_eq(b, other) || Rc::ptr_eq(a, other) && Rc::ptr_eq(b, one)
+    }
 }
 
 /// The hits of the last step. Emptied at the start of every step, see PhysicsWorld::step.
@@ -31,10 +45,17 @@ impl B2contactListener<UserData> for HitLog {
     fn post_solve(&mut self, contact: &mut dyn B2contactDynTrait<UserData>, impulse: &B2contactImpulse) {
         let entity = |fixture: FixturePtr<UserData>| fixture.borrow().get_body().borrow().get_user_data()?.entity;
         let contact = contact.get_base();
+        let bodies = [contact.get_fixture_a().borrow().get_body(), contact.get_fixture_b().borrow().get_body()];
+        let mut manifold = B2worldManifold::default();
+        contact.get_world_manifold(&mut manifold);
+        let points = &manifold.points[..contact.get_manifold().point_count];
+        let point = points.iter().map(|point| Vec2::new(point.x, point.y)).sum::<Vec2>() / points.len().max(1) as f32;
         self.0.push(Hit {
             a: entity(contact.get_fixture_a()),
             b: entity(contact.get_fixture_b()),
             impulse: impulse.normal_impulses[..impulse.count as usize].iter().sum(),
+            point,
+            bodies,
         });
     }
 }
@@ -92,6 +113,8 @@ mod tests {
             world.borrow_mut().step(1. / 60., 8, 3);
             for hit in &hits.borrow().0 {
                 assert_eq!((hit.a, hit.b), (Some(Entity::PLACEHOLDER), None));
+                // They meet halfway, as they come at the same speed from the same distance
+                assert!(hit.point.length() < 0.1, "hit at {}", hit.point);
                 hardest = f32::max(hardest, hit.impulse);
             }
         }

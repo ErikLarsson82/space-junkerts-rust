@@ -36,6 +36,13 @@ pub(crate) struct DrillStation {
     animation: Option<Entity>,
 }
 
+impl DrillStation {
+    /// It is on and has power, so it drills
+    pub(crate) fn drilling(&self) -> bool {
+        self.animation.is_some()
+    }
+}
+
 /// The drilling animation, looping for as long as it is there
 #[derive(Component)]
 struct Drilling(Timer);

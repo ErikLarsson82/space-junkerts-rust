@@ -3,9 +3,10 @@
 //! while it shows deep space. While an enemy ship is hostile, combat music plays instead, and fades back once it is
 //! gone. The sound effects play when an astronaut goes through a hatch, opens a screen at a
 //! panel, takes equipment from a cargo spot, hits something, or is stunned, and when an enemy ship turns hostile
-//! or shoots, when an astronaut fires the auto rifle, and when a bullet hits an enemy ship.
+//! or shoots, when an astronaut fires the auto rifle, and when a bullet hits an enemy ship. Every running drill, an
+//! astronaut's or a drill station's, plays a loop.
 //! Everything here listens to what other systems have done: MainView, InWorld, TerminalScreen, the hit log,
-//! Stunned, PickedUp, Hostile, BurstFired, RifleFired and BulletHit.
+//! Stunned, PickedUp, Hostile, BurstFired, RifleFired, BulletHit, DrillProgress and DrillStation.
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,15 +15,17 @@ use bevy::{audio::Volume, prelude::*};
 use crate::{
     bullets::{BulletHit, RifleFired},
     camera::MainView,
+    drill_station::DrillStation,
     effects::Gain,
     enemy::{BurstFired, EnemyShip, Hostile},
     inventory::PickedUp,
     physics::{self, InWorld, PhysicsWorlds, WorldId, prefab_mass},
-    player::{ASTRONAUT_PATH, Player},
+    player::{ASTRONAUT_PATH, Equipment, Player},
     power::Powered,
     spacecraft::{VICTORY_SECONDS, Victory},
     stun::Stunned,
     terminal::TerminalScreen,
+    tools::DrillProgress,
 };
 
 const MUSIC_PATH: &str = "music/moebius-2.mp3";
@@ -34,6 +37,7 @@ const AIRLOCK_PATH: &str = "sfx/airlock-cycle-close.wav";
 const IMPACT_PATH: &str = "sfx/impact-station-wall-2.wav";
 const TYPING_PATH: &str = "sfx/keyboard-typing-burst-1.wav";
 const SIGNAL_LOST_PATH: &str = "sfx/signal-lost.wav";
+const DRILL_PATH: &str = "sfx/railgun-auto-loop.wav";
 const STUN_PATH: &str = "sfx/railgun-shot-3.wav";
 const STUN_UNTIL_REVIVED_PATH: &str = "sfx/railgun-shot-2.wav";
 const PICK_UP_PATH: &str = "sfx/railgun-magazine-insert.wav";
@@ -88,6 +92,15 @@ struct Ambience {
     current: f32,
 }
 
+// How loud a drill's loop is: an astronaut's running drill, on an asteroid or not, and a drilling drill station
+const DRILL_VOLUME: f32 = 0.03;
+const DRILL_ON_ASTEROID_VOLUME: f32 = 0.06;
+const DRILL_STATION_VOLUME: f32 = 0.04;
+
+/// The loop of the drill of an astronaut or a drill station, which plays for as long as the drill runs
+#[derive(Component)]
+struct DrillLoop(Entity);
+
 /// The sounds that are played again and again, loaded once
 #[derive(Resource)]
 struct Sounds {
@@ -95,6 +108,7 @@ struct Sounds {
     impact: Handle<AudioSource>,
     typing: Handle<AudioSource>,
     signal_lost: Handle<AudioSource>,
+    drill: Handle<AudioSource>,
     stun: Handle<AudioSource>,
     stun_until_revived: Handle<AudioSource>,
     pick_up: Handle<AudioSource>,
@@ -129,6 +143,7 @@ fn start_audio(mut commands: Commands, asset_server: Res<AssetServer>) {
         impact: asset_server.load(IMPACT_PATH),
         typing: asset_server.load(TYPING_PATH),
         signal_lost: asset_server.load(SIGNAL_LOST_PATH),
+        drill: asset_server.load(DRILL_PATH),
         stun: asset_server.load(STUN_PATH),
         stun_until_revived: asset_server.load(STUN_UNTIL_REVIVED_PATH),
         pick_up: asset_server.load(PICK_UP_PATH),
@@ -221,6 +236,46 @@ fn play_typing(
         } else if !screen.open {
             was_open.remove(&player);
         }
+    }
+}
+
+/// A loop for every running drill, louder when an astronaut's drill is on an asteroid. It starts with the drill and
+/// stops with it.
+fn play_drills(
+    mut commands: Commands,
+    sounds: Res<Sounds>,
+    global: Res<GlobalVolume>,
+    players: Query<(Entity, &Player, &DrillProgress)>,
+    stations: Query<(Entity, &DrillStation)>,
+    mut loops: Query<(Entity, &DrillLoop, Option<&mut AudioSink>)>,
+) {
+    // How loud each running drill is, by the astronaut or station it belongs to
+    let mut running: HashMap<Entity, f32> = players.iter()
+        .filter(|(_, player, _)| player.in_hands == Some(Equipment::Drill) && player.active)
+        .map(|(entity, _, progress)| {
+            (entity, if progress.on_asteroid() { DRILL_ON_ASTEROID_VOLUME } else { DRILL_VOLUME })
+        })
+        .chain(stations.iter().filter(|(_, station)| station.drilling()).map(|(entity, _)| (entity, DRILL_STATION_VOLUME)))
+        .collect();
+
+    for (entity, drill, sink) in &mut loops {
+        match running.remove(&drill.0) {
+            // There is no sink until it has started playing
+            Some(volume) => {
+                if let Some(mut sink) = sink {
+                    sink.set_volume(Volume::Linear(volume) * global.volume);
+                }
+            }
+            None => commands.entity(entity).despawn(),
+        }
+    }
+    // The ones left have just started
+    for (owner, volume) in running {
+        commands.spawn((
+            DrillLoop(owner),
+            AudioPlayer::new(sounds.drill.clone()),
+            PlaybackSettings { volume: Volume::Linear(volume), ..PlaybackSettings::LOOP },
+        ));
     }
 }
 
@@ -346,6 +401,6 @@ impl Plugin for AudioPlugin {
             .add_observer(play_gain)
             // Right after the step, while its hits are there
             .add_systems(FixedUpdate, play_impacts.after(physics::step_physics))
-            .add_systems(Update, (fade_music, fade_ambience, play_airlock, play_typing, play_pick_up, play_bursts, play_rifle, play_enemy_hits, play_victory));
+            .add_systems(Update, (fade_music, fade_ambience, play_airlock, play_typing, play_pick_up, play_bursts, play_rifle, play_enemy_hits, play_victory, play_drills));
     }
 }

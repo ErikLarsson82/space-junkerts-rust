@@ -454,6 +454,12 @@ impl PhysicsWorld {
     pub(crate) fn step(&self, dt: f32) {
         self.hits.borrow_mut().0.clear();
         self.world.borrow_mut().step(dt, self.velocity_iterations, self.position_iterations);
+        // A body and what it holds on to touch, see grab, and push each other apart every step while they do. That is
+        // no hit, so only what either of them hits besides each other is left.
+        let grips: Vec<(&BodyPtr<UserData>, &BodyPtr<UserData>)> = self.grips.iter()
+            .filter_map(|(holder, grip)| Some((self.bodies.get(holder)?, &grip.held)))
+            .collect();
+        self.hits.borrow_mut().0.retain(|hit| !grips.iter().any(|(holder, held)| hit.is_between(holder, held)));
     }
 }
 

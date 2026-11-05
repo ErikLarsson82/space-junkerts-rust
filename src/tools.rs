@@ -97,6 +97,13 @@ pub(crate) struct DrillProgress {
     cooldown: f32,
 }
 
+impl DrillProgress {
+    /// The running drill is on the big asteroid or an asteroid-a
+    pub(crate) fn on_asteroid(&self) -> bool {
+        self.target.is_some()
+    }
+}
+
 /// The ends of the tethers that snapped lately, in bevy world units, with how many seconds ago
 #[derive(Resource, Default)]
 struct TetherSnaps(Vec<(Vec2, Vec2, f32)>);

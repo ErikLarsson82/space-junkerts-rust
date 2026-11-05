@@ -1,7 +1,8 @@
 //! Particles: squares the size of one pixel of the 1x art, drawn on its pixel grid so they look like part of the art.
 //! They fly off where they burst from, slow down, fade out and are gone.
 //! Others ask for a burst with commands.trigger(Burst { .. }), in one of the styles here: debris and wreckage where
-//! things break up, sprays where a drill or a bullet hits, and thruster exhaust.
+//! things break up, sprays where a drill or a bullet hits, and thruster exhaust. Astronauts that hit something give off
+//! sparks by themselves, see spark_collisions, and a red splash when it stuns them.
 
 use std::f32::consts::PI;
 
@@ -11,7 +12,11 @@ use box2d_rs::{
     b2_collision::{B2rayCastInput, B2rayCastOutput},
 };
 
-use crate::physics::{ART_PIXELS_PER_METER, PIXELS_PER_METER, UserData, WorldId, meters_to_world, to_b2, to_vec2};
+use crate::{
+    physics::{self, ART_PIXELS_PER_METER, PIXELS_PER_METER, PhysicsWorlds, UserData, WorldId, meters_to_world, to_b2, to_vec2},
+    player::Player,
+    stun::IMPACT_STUN_SPEED,
+};
 
 // One pixel of the 1x art, in bevy world units
 const PIXEL: f32 = PIXELS_PER_METER / ART_PIXELS_PER_METER;
@@ -27,6 +32,13 @@ const DARKEST: Color = Color::srgb(0x0f as f32 / 255., 0x38 as f32 / 255., 0x0f 
 const DARK: Color = Color::srgb(0x30 as f32 / 255., 0x62 as f32 / 255., 0x30 as f32 / 255.);
 const LIGHT: Color = Color::srgb(0x8b as f32 / 255., 0xac as f32 / 255., 0x0f as f32 / 255.);
 const LIGHTEST: Color = Color::srgb(0x9b as f32 / 255., 0xbc as f32 / 255., 0x0f as f32 / 255.);
+// Reds for a hit that stuns, from the darkest
+const RED_DARK: Color = Color::srgb(0x5a as f32 / 255., 0x0a as f32 / 255., 0x0a as f32 / 255.);
+const RED: Color = Color::srgb(0xb0 as f32 / 255., 0x18 as f32 / 255., 0x18 as f32 / 255.);
+const RED_LIGHT: Color = Color::srgb(0xf0 as f32 / 255., 0x40 as f32 / 255., 0x30 as f32 / 255.);
+// An astronaut whose speed changes by less than this in a hit gives off no sparks, in m/s. The same as for the thud
+// of the hit, see audio.rs.
+const COLLISION_MIN_SPEED: f32 = 0.5;
 
 /// How a burst of particles looks and moves
 #[derive(Clone, Copy)]
@@ -109,6 +121,28 @@ pub(crate) const BULLET_HIT: ParticleStyle = ParticleStyle {
     spread: 1.4,
     seconds: (0.2, 0.6),
     drag: 0.9,
+    z: IN_FRONT_Z,
+};
+
+/// Sparks where an astronaut hit something, all around
+const COLLISION: ParticleStyle = ParticleStyle {
+    count: (3, 6),
+    colors: &[LIGHT, LIGHTEST],
+    speed: (0.5, 1.5),
+    spread: PI,
+    seconds: (0.15, 0.4),
+    drag: 0.9,
+    z: IN_FRONT_Z,
+};
+
+/// A big red splash where an astronaut hit something hard enough to be stunned, all around
+const STUN_SPLASH: ParticleStyle = ParticleStyle {
+    count: (30, 45),
+    colors: &[RED_DARK, RED, RED_LIGHT],
+    speed: (1., 4.),
+    spread: PI,
+    seconds: (0.4, 1.),
+    drag: 0.8,
     z: IN_FRONT_Z,
 };
 
@@ -225,10 +259,39 @@ fn fly_particles(
     }
 }
 
+/// Sparks where an astronaut hit something in the last step, or a red splash where the hit was hard enough to stun it.
+/// One burst for each hit, for the astronaut whose speed changed the most when two astronauts hit each other.
+fn spark_collisions(mut commands: Commands, worlds: NonSend<PhysicsWorlds>, players: Query<(), With<Player>>) {
+    for (id, world) in &worlds.worlds {
+        for hit in &world.hits.borrow().0 {
+            // How much the speed of each astronaut in the hit changed, and how it moves now
+            let hardest = [hit.a, hit.b].into_iter().flatten()
+                .filter(|entity| players.contains(*entity))
+                .filter_map(|player| {
+                    let body = world.bodies.get(&player)?.borrow();
+                    Some((hit.impulse / body.get_mass(), to_vec2(body.get_linear_velocity())))
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((speed, velocity)) = hardest else {
+                continue;
+            };
+            let style = match speed {
+                speed if speed >= IMPACT_STUN_SPEED => STUN_SPLASH,
+                speed if speed >= COLLISION_MIN_SPEED => COLLISION,
+                _ => continue,
+            };
+            commands.trigger(Burst { world: *id, position: hit.point, velocity, direction: Vec2::X, style });
+        }
+    }
+}
+
 pub(crate) struct ParticlesPlugin;
 
 impl Plugin for ParticlesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(spawn_burst).add_systems(Update, fly_particles);
+        app.add_observer(spawn_burst)
+            // Right after the step, while its hits are there
+            .add_systems(FixedUpdate, spark_collisions.after(physics::step_physics))
+            .add_systems(Update, fly_particles);
     }
 }

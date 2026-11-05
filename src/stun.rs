@@ -20,7 +20,7 @@ const IMPACT_STUN_SECONDS: f32 = 6.;
 pub(crate) const DRILL_STUN_SECONDS: f32 = 12.;
 // An astronaut whose speed changes by this much in one hit is stunned, in m/s. One alone tops out at 8 m/s, see
 // PLAYER_THRUST.
-const IMPACT_STUN_SPEED: f32 = 4.;
+pub(crate) const IMPACT_STUN_SPEED: f32 = 4.;
 // Covers the minimap of a stunned astronaut's player. The art is a little taller than the minimap, so the bottom of
 // it is cropped off to give it the same shape, keeping the eyes.
 const COWABUNGA_ART: &str = "4x/cowabunga.png";
