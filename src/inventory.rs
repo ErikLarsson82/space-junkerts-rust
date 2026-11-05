@@ -106,6 +106,7 @@ struct ItemSprites {
     welder: Handle<Image>,
     tether: Handle<Image>,
     claw: Handle<Image>,
+    auto_rifle: Handle<Image>,
     emp: Handle<Image>,
     battery: Handle<Image>,
     electronic_circuit: Handle<Image>,
@@ -121,6 +122,7 @@ impl ItemSprites {
             Item::Equipment(Equipment::Welder) => &self.welder,
             Item::Equipment(Equipment::Tether) => &self.tether,
             Item::Equipment(Equipment::Claw) => &self.claw,
+            Item::Equipment(Equipment::AutoRifle) => &self.auto_rifle,
             Item::Equipment(Equipment::Emp) => &self.emp,
             Item::Equipment(Equipment::Battery) => &self.battery,
             Item::ElectronicCircuit => &self.electronic_circuit,
@@ -147,6 +149,7 @@ pub(crate) fn equipment_name(equipment: Equipment) -> &'static str {
         Equipment::Welder => "Welder",
         Equipment::Tether => "Tether",
         Equipment::Claw => "Handheld claw",
+        Equipment::AutoRifle => "Auto rifle",
     }
 }
 
@@ -157,6 +160,7 @@ fn load_item_sprites(mut commands: Commands, asset_server: Res<AssetServer>) {
         welder: asset_server.load("4x/inventory/handheld-welder.png"),
         tether: asset_server.load("4x/inventory/handheld-tether.png"),
         claw: asset_server.load("4x/inventory/handheld-claw.png"),
+        auto_rifle: asset_server.load("4x/inventory/handheld-auto-rifle.png"),
         emp: asset_server.load("4x/inventory/handheld-emp.png"),
         battery: asset_server.load("4x/inventory/handheld-battery.png"),
         electronic_circuit: asset_server.load("4x/inventory/electronic-circuit.png"),
@@ -164,7 +168,7 @@ fn load_item_sprites(mut commands: Commands, asset_server: Res<AssetServer>) {
     });
 }
 
-/// The starting cargo module has two drills and two handheld claws in one of its cargo spots, and the derelict cargo module
+/// The starting cargo module has two drills, two handheld claws and an auto rifle in one of its cargo spots, and the derelict cargo module
 /// has four electronic circuits.
 /// In sandbox mode the starting cargo module has the equipment in one, and an electronic circuit and an asteroid chunk
 /// in the next.
@@ -210,7 +214,8 @@ fn stock_starting_cargo(
     };
     if !sandbox.0 {
         let (drill, claw) = (Item::Equipment(Equipment::Drill), Item::Equipment(Equipment::Claw));
-        for (slot, item) in equipment.0.iter_mut().zip([drill, drill, claw, claw]) {
+        let rifle = Item::Equipment(Equipment::AutoRifle);
+        for (slot, item) in equipment.0.iter_mut().zip([drill, drill, claw, claw, rifle]) {
             *slot = Some(item);
         }
         return;
@@ -221,6 +226,7 @@ fn stock_starting_cargo(
     equipment.0[3] = Some(Item::Equipment(Equipment::Tether));
     equipment.0[4] = Some(Item::Equipment(Equipment::Claw));
     equipment.0[5] = Some(Item::Equipment(Equipment::Claw));
+    equipment.0[6] = Some(Item::Equipment(Equipment::AutoRifle));
 
     // In the same cargo spot if there is only one
     let mut materials = cargos.next().unwrap_or(equipment);

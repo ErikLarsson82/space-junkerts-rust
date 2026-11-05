@@ -16,10 +16,11 @@ use ratatui::{
 };
 
 use crate::{
-    ControllerInput, Sandbox,
+    ControllerInput, FreeMode, Sandbox,
     camera::{MainView, view_names, view_options},
     crafting::{Recipe, Upgrade, Upgrades, can_afford, pay},
     derelict::Derelict,
+    enemy::DistressCall,
     interact::{BatteryCharge, Interactable, ON_BOARD_CAPACITY},
     inventory::{CargoInventory, equipment_name},
     physics::{InWorld, PhysicsWorlds, RawMaterial, WorldId},
@@ -89,6 +90,8 @@ enum Task {
     View(WorldId),
     /// Upgrades the player using the terminal, with what the module stores
     Upgrade(Upgrade),
+    /// Lures an enemy ship in, see enemy.rs
+    DistressCall,
 }
 
 /// What the Camera menu lists: the worlds the main view can show, with a name each and whether the module it is the
@@ -145,6 +148,7 @@ impl Menu {
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
                 ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
                 ("Move materials to ship module", Command::Do(Task::MoveToModule)),
+                ("Send fake distress call", Command::Do(Task::DistressCall)),
             ],
             Menu::Root => &[
                 ("Pilot ship", Command::Open(Menu::Pilot)),
@@ -154,6 +158,7 @@ impl Menu {
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
                 ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
                 ("Move materials to ship module", Command::Do(Task::MoveToModule)),
+                ("Send fake distress call", Command::Do(Task::DistressCall)),
             ],
             Menu::Upgrade => &[
                 ("Additional equipment slot", Command::Do(Task::Upgrade(Upgrade::EquipmentSlot))),
@@ -326,6 +331,8 @@ fn choose_in_terminals(
     worlds: NonSend<PhysicsWorlds>,
     mut main_view: ResMut<MainView>,
     sandbox: Res<Sandbox>,
+    free: Res<FreeMode>,
+    mut distress_calls: MessageWriter<DistressCall>,
 ) {
     let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
     for (controller_input, mut screen, in_world, mut carried, mut player, mut upgrades) in &mut players {
@@ -348,6 +355,12 @@ fn choose_in_terminals(
             main_view.0 = id;
             continue;
         }
+        // Sending one only needs the terminal to have power
+        if let Task::DistressCall = task {
+            distress_calls.write(DistressCall);
+            screen.message = Some("Distress call sent. Something is coming.".into());
+            continue;
+        }
         let Some(mut stored) = screen.module.and_then(|module| modules.get_mut(module).ok()) else {
             screen.message = Some("No ship module connected.".into());
             continue;
@@ -356,7 +369,7 @@ fn choose_in_terminals(
             Task::Craft(recipe) => {
                 // The cargo hold of the module, which the terminal is inside of along with the player
                 let holds = cargo_holds.iter_mut().filter(|(hold_world, _)| hold_world.0 == in_world.0);
-                craft(recipe, &mut stored, holds.map(|(_, hold)| hold))
+                craft(recipe, &mut stored, holds.map(|(_, hold)| hold), free.0)
             }
             Task::MoveToModule => match carried.move_into(&mut stored) {
                 0 if carried.total() == 0 => "You carry no raw materials.".into(),
@@ -364,42 +377,48 @@ fn choose_in_terminals(
                 moved => format!("Moved {moved} to the ship module."),
             },
             Task::Upgrade(upgrade) => {
-                apply_upgrade(upgrade, &mut stored, &mut player, &mut upgrades, &mut carried, sandbox.0)
+                apply_upgrade(upgrade, &mut stored, &mut player, &mut upgrades, &mut carried, sandbox.0 || free.0)
             }
-            Task::View(_) => unreachable!("handled above"),
+            Task::View(_) | Task::DistressCall => unreachable!("handled above"),
         });
     }
 }
 
 /// Makes `recipe` from what `stored` has, and puts it in the first of `holds` with room for it. Gives how it went.
-fn craft<'a>(recipe: Recipe, stored: &mut RawStorage, mut holds: impl Iterator<Item = Mut<'a, CargoInventory>>) -> String {
+fn craft<'a>(
+    recipe: Recipe,
+    stored: &mut RawStorage,
+    mut holds: impl Iterator<Item = Mut<'a, CargoInventory>>,
+    free: bool,
+) -> String {
     let name = equipment_name(recipe.equipment());
-    if !recipe.can_afford(stored) {
+    if !free && !recipe.can_afford(stored) {
         return format!("Not enough materials for {name}.");
     }
     if !holds.any(|mut hold| hold.put(recipe.equipment())) {
         return "The cargo hold is full.".into();
     }
-    recipe.pay(stored);
+    if !free {
+        recipe.pay(stored);
+    }
     format!("{name} is in the cargo hold.")
 }
 
-/// Gives `player` the upgrade, paid for from what `stored` has. Gives how it went.
-/// Gives `player` the next level of the upgrade, paid for from what `stored` has, or for free in sandbox mode.
-/// Gives how it went.
+/// Gives `player` the next level of the upgrade, paid for from what `stored` has, or for free in sandbox mode and
+/// free mode. Gives how it went.
 fn apply_upgrade(
     upgrade: Upgrade,
     stored: &mut RawStorage,
     player: &mut Player,
     upgrades: &mut Upgrades,
     carried: &mut RawStorage,
-    sandbox: bool,
+    free: bool,
 ) -> String {
     let level = upgrades.level(upgrade);
     if level >= upgrade.max_level() {
         return format!("{} is fully upgraded.", upgrade.name());
     }
-    if !sandbox {
+    if !free {
         let cost = upgrade.cost(level + 1);
         if !can_afford(&cost, stored) {
             return format!("Not enough materials for {}.", upgrade.name());
@@ -516,6 +535,7 @@ fn draw_terminals(
     worlds: NonSend<PhysicsWorlds>,
     main_view: Res<MainView>,
     sandbox: Res<Sandbox>,
+    free: Res<FreeMode>,
 ) {
     let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
     for (screen, player, carried, parts, upgrades, controller_input) in &players {
@@ -539,7 +559,7 @@ fn draw_terminals(
             _ => {
                 let stored = screen.module.and_then(|module| storages.get(module).ok());
                 let entries = screen.menu.current_entries(sandbox.0, &views);
-                draw_terminal(screen, tui, player, &batteries, stored, upgrades, &entries, sandbox.0);
+                draw_terminal(screen, tui, player, &batteries, stored, upgrades, &entries, sandbox.0, free.0);
             }
         }
     }
@@ -634,6 +654,7 @@ fn draw_terminal(
     upgrades: &Upgrades,
     entries: &[(String, Command)],
     sandbox: bool,
+    free: bool,
 ) {
     let lines: Vec<Line> = entries.iter().enumerate()
         .map(|(index, (name, command))| {
@@ -650,14 +671,20 @@ fn draw_terminal(
     let on_board = screen.battery.and_then(|battery| batteries.get(battery).ok());
     // What the selected recipe or upgrade takes
     let needs = match entries.get(screen.selected) {
-        Some((_, Command::Do(Task::Craft(recipe)))) => Some(needs("Needs", recipe.cost(), stored)),
+        Some((_, Command::Do(Task::Craft(recipe)))) => {
+            Some(needs(if free { "Needs, free in free mode" } else { "Needs" }, recipe.cost(), stored))
+        }
         Some((_, Command::Do(Task::Upgrade(upgrade)))) => {
             let (level, max) = (upgrades.level(*upgrade), upgrade.max_level());
             Some(if level >= max {
                 Paragraph::new("Fully upgraded").block(Block::bordered().title(format!("Level {level} of {max}")))
             } else {
-                // Shown in sandbox mode too, so the costs can be tried out, but nothing is paid there
-                let free = if sandbox { ", free in sandbox" } else { "" };
+                // Shown in sandbox mode and free mode too, so the costs can be tried out, but nothing is paid there
+                let free = match (free, sandbox) {
+                    (true, _) => ", free in free mode",
+                    (false, true) => ", free in sandbox",
+                    (false, false) => "",
+                };
                 needs(&format!("Level {} of {max} needs{free}", level + 1), &upgrade.cost(level + 1), stored)
             })
         }

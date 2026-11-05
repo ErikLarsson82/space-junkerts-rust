@@ -125,10 +125,11 @@ pub(crate) fn wake(commands: &mut Commands, astronaut: Entity, stunned: &Stunned
     commands.entity(astronaut).remove::<Stunned>();
 }
 
-/// A stunned astronaut's controller does nothing, apart from zooming the view
+/// A stunned astronaut's controller does nothing, apart from zooming the views
 fn ignore_controllers(mut players: Query<&mut ControllerInput, With<Stunned>>) {
     for mut controller_input in &mut players {
-        *controller_input = ControllerInput { zoom: controller_input.zoom, ..default() };
+        let ControllerInput { zoom, minimap_zoom, .. } = *controller_input;
+        *controller_input = ControllerInput { zoom, minimap_zoom, ..default() };
     }
 }
 

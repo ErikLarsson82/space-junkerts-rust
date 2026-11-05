@@ -10,7 +10,7 @@ mod spawn;
 mod world;
 
 pub(crate) use debug::PhysicsDebug;
-pub(crate) use rube::{circle_with, load_json, prefab_mass};
+pub(crate) use rube::{circle_with, load_json, prefab_mass, turret_nozzles};
 pub(crate) use spawn::{
     ASTEROID_A_PATH, Asteroid, AsteroidA, CARGO_MODULE_PATH, CargoModule, RawMaterial, prefab_sprite, spawn_player, spawn_prefab,
     spawn_prefab_scaled,

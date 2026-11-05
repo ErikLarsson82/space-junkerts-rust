@@ -21,13 +21,19 @@ const MINIMAP_POSITION: UVec2 = UVec2::new(1936, 16);
 pub(crate) const MINIMAP_SIZE: UVec2 = UVec2::new(608, 332);
 const MINIMAP_STEP: u32 = 360;
 
+// The zoom levels of a minimap, as the scale of its camera, from the closest. West switches to the next one.
+const MINIMAP_SCALES: [f32; 3] = [0.5, 1., 2.];
+
 // Angle from "right" to the direction the astronaut faces in the sprite art (0 = drawn facing right)
 // const MINIMAP_FACING_OFFSET: f32 = 0.; // TODO: decide
 
 /// The main view, which shows the world in MainView
 #[derive(Component)] pub(crate) struct CameraMarker;
 /// A player's minimap, which shows the world the player is in. See PlayerParts.
-#[derive(Component)] pub(crate) struct MiniCam;
+#[derive(Component)] pub(crate) struct MiniCam {
+    /// The index in MINIMAP_SCALES of its zoom level
+    zoom_level: usize,
+}
 
 #[derive(Resource)]
 pub(crate) struct ZoomEnabled {
@@ -84,11 +90,11 @@ pub(crate) fn spawn_minimap(commands: &mut Commands, number: usize) -> Entity {
             ..default()
         },
         Projection::Orthographic(OrthographicProjection {
-            scale: 0.5, // zoomed out, minimap-style
+            scale: MINIMAP_SCALES[0],
             ..OrthographicProjection::default_2d()
         }),
         WorldId::DEEP_SPACE.render_layers(),
-        MiniCam,
+        MiniCam { zoom_level: 0 },
     )).id()
 }
 
@@ -123,6 +129,25 @@ fn toggle_zoom(
         return;
     }
     zoom.enabled = !zoom.enabled
+}
+
+/// West switches a player's minimap to its next zoom level, and from the farthest back to the closest
+fn zoom_minimaps(
+    players: Query<(&ControllerInput, &PlayerParts)>,
+    mut minimaps: Query<(&mut MiniCam, &mut Projection)>,
+) {
+    for (controller_input, parts) in &players {
+        if !controller_input.minimap_zoom {
+            continue;
+        }
+        let Ok((mut minimap, mut projection)) = minimaps.get_mut(parts.minimap) else {
+            continue;
+        };
+        minimap.zoom_level = (minimap.zoom_level + 1) % MINIMAP_SCALES.len();
+        if let Projection::Orthographic(ortho) = &mut *projection {
+            ortho.scale = MINIMAP_SCALES[minimap.zoom_level];
+        }
+    }
 }
 
 /// Each minimap shows its player, in the world the player is in
@@ -252,6 +277,7 @@ impl Plugin for CameraPlugin {
                 update_main_view.before(handle_zoom),
                 handle_zoom,
                 toggle_zoom,
+                zoom_minimaps,
                 show_gizmos_in_every_world,
             ));
     }

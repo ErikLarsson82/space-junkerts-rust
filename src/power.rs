@@ -1,7 +1,7 @@
 //! Which modules have power, and the batteries it comes from. A module runs on the on-board battery inside it, or on
 //! the battery an astronaut holds close to it. Power also goes along tethers, so a module tethered to something
 //! powered runs on the same battery. Every module that runs on a battery drains it.
-//! A light on each module pulses while it has power.
+//! A light on each module pulses while it has power. In free mode the batteries don't drain.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use box2d_rs::b2_body::BodyPtr;
 
 use crate::{
+    FreeMode,
     interact::{BatteryCharge, Interactable},
     physics::{ART_PIXELS_PER_METER, InWorld, LinkKind, PIXELS_PER_METER, PhysicsWorlds, UserData, WorldId},
     player::{Equipment, Player},
@@ -76,6 +77,7 @@ pub(crate) fn distribute_power(
     portals: Query<&Interactable>,
     mut on_board: Query<(Entity, &InWorld, &mut BatteryCharge)>,
     mut players: Query<(Entity, &mut Player, &InWorld, &Transform)>,
+    free: Res<FreeMode>,
 ) {
     // What each source powers first, before power goes along tethers. On-board batteries come first, so a module
     // runs on its own battery when it has one with charge.
@@ -136,7 +138,7 @@ pub(crate) fn distribute_power(
 
     // Every module drains the battery it runs on
     let mut load: HashMap<Source, u32> = HashMap::new();
-    for source in runs_on.values() {
+    for source in runs_on.values().filter(|_| !free.0) {
         *load.entry(*source).or_default() += 1;
     }
     for (source, modules) in load {

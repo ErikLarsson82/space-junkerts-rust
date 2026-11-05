@@ -1,11 +1,16 @@
-use bevy::{camera::visibility::RenderLayers, input::InputSystems, prelude::*, sprite::Anchor, window::{PrimaryWindow, WindowMode, WindowResized, WindowResolution}};
+use bevy::{audio::Volume, camera::visibility::RenderLayers, input::InputSystems, prelude::*, sprite::Anchor, window::{PrimaryWindow, WindowMode, WindowResized, WindowResolution}};
 
 mod audio;
+mod backdrop;
+mod bullets;
 mod camera;
 mod claw;
 mod construction;
 mod crafting;
+mod dash;
 mod derelict;
+mod effects;
+mod enemy;
 mod interact;
 mod inventory;
 mod physics;
@@ -40,6 +45,8 @@ struct ControllerInput {
     kick: bool,
     /// True for the one frame East (B / circle) was pressed, outside the terminal
     cancel: bool,
+    /// True while Left trigger is held, outside the terminal, see dash.rs
+    dash_held: bool,
     /// For the one frame a D-pad button was pressed: x is 1 for right and -1 for left, y is 1 for down and -1 for up
     menu_move: IVec2,
     /// True for the one frame South (A / cross) was pressed
@@ -47,6 +54,9 @@ struct ControllerInput {
     /// True for the one frame East (B / circle) was pressed
     menu_back: bool,
     zoom: f32,
+    /// True for the one frame West (X / square) was pressed, in menus too: the player's minimap goes to its next zoom
+    /// level, see camera.rs
+    minimap_zoom: bool,
     /// While piloting a ship, see pilot.rs: left stick, which way to move it
     ship_movement: Vec2,
     /// While piloting a ship: right stick sideways, 1 to turn it all the way counterclockwise, -1 clockwise
@@ -67,6 +77,11 @@ struct Controller(Entity);
 #[derive(Resource, PartialEq)]
 struct Sandbox(bool);
 
+/// Free mode, for getting things without playing for them: crafting and upgrades cost nothing, a construction site is
+/// built as soon as it is placed, and batteries don't drain. Works in every mode, toggled with P.
+#[derive(Resource, Default)]
+struct FreeMode(bool);
+
 /// For trying out several players with fewer controllers: every player is there from the start, standing still until a
 /// controller takes it over. Turned on with `cargo run -- --all-players`.
 #[derive(Resource, PartialEq)]
@@ -80,10 +95,13 @@ const HUD_WIDTH: f32 = 640.;
 
 fn main() {
     let sandbox = std::env::args().any(|arg| arg == "--sandbox");
+    // No music or sound effects, turned on with `cargo run -- --mute`
+    let volume = if std::env::args().any(|arg| arg == "--mute") { Volume::SILENT } else { Volume::Linear(1.) };
     App::new()
         // Before the plugins, so their Startup systems can tell
         .insert_resource(Sandbox(sandbox))
         .insert_resource(AllPlayers(std::env::args().any(|arg| arg == "--all-players")))
+        .init_resource::<FreeMode>()
         .add_plugins(DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
@@ -93,7 +111,8 @@ fn main() {
                         ..default()
                     }),
                     ..default()
-                }),)
+                })
+                .set(bevy::audio::AudioPlugin { global_volume: GlobalVolume::new(volume), ..default() }),)
         .add_plugins(
             (
                 physics::PhysicsPlugin,
@@ -117,6 +136,11 @@ fn main() {
             (
                 audio::AudioPlugin,
                 stun::StunPlugin,
+                enemy::EnemyPlugin,
+                bullets::BulletsPlugin,
+                effects::EffectsPlugin,
+                backdrop::BackdropPlugin,
+                dash::DashPlugin,
             )
         )
         .add_systems(Startup, spawn_hud)
@@ -124,6 +148,7 @@ fn main() {
         .add_systems(PreUpdate, read_gamepads.after(InputSystems))
         .add_systems(Update, (
             toggle_fullscreen,
+            toggle_free_mode,
             on_resize_system,
         ))
         .run();
@@ -173,6 +198,7 @@ fn read_gamepad(gamepad: &Gamepad, menu_open: bool, piloting: bool, zoom_enabled
         ),
         menu_select: gamepad.just_pressed(GamepadButton::South),
         menu_back: gamepad.just_pressed(GamepadButton::East),
+        minimap_zoom: gamepad.just_pressed(GamepadButton::West),
         ..default()
     };
 
@@ -195,6 +221,7 @@ fn read_gamepad(gamepad: &Gamepad, menu_open: bool, piloting: bool, zoom_enabled
     input.switch_equipment = gamepad.just_pressed(GamepadButton::North);
     input.kick = gamepad.just_pressed(GamepadButton::South);
     input.cancel = gamepad.just_pressed(GamepadButton::East);
+    input.dash_held = gamepad.pressed(GamepadButton::LeftTrigger2);
 
     let dpad = gamepad.dpad();
     input.movement = if dpad != Vec2::ZERO { dpad } else { stick(gamepad.left_stick()) };
@@ -229,6 +256,13 @@ fn toggle_fullscreen(
         WindowMode::Windowed => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
         _ => WindowMode::Windowed,
     };
+}
+
+fn toggle_free_mode(keys: Res<ButtonInput<KeyCode>>, mut free: ResMut<FreeMode>) {
+    if keys.just_pressed(KeyCode::KeyP) {
+        free.0 = !free.0;
+        info!("Free mode {}", if free.0 { "on: nothing costs anything" } else { "off" });
+    }
 }
 
 /// Pixel on the 4x Aseprite canvas (top-left origin, Y down) -> world translation

@@ -20,7 +20,7 @@ use super::{
     hits::{HitLog, attach_hit_log},
     rube::{
         RubeAction, RubeImage, create_body, interactables_json, json_custom_bool, json_f32, json_vec2, load_json,
-        power_indicators_json, rube_derelict_image, rube_image,
+        power_indicators_json, prefab_body_json, rube_derelict_image, rube_image,
     },
     to_b2, to_vec2,
 };
@@ -505,7 +505,7 @@ impl PhysicsWorlds {
         let json = load_json(path);
         let image = rube_image(&json).map(|image| image.scaled(scale));
         let derelict_image = rube_derelict_image(&json).map(|image| image.scaled(scale));
-        let body_json = json["body"].get(0)?;
+        let body_json = prefab_body_json(&json)?;
         let interactables = interactables_json(body_json)
             .filter_map(|(circle, action)| {
                 let mut interactable = InteractableDef::new(circle, action, |name| Some(self.create_inside(name, id)))?;

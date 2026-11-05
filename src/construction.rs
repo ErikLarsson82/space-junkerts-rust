@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use box2d_rs::b2_math::B2vec2;
 
 use crate::{
-    ControllerInput,
+    ControllerInput, FreeMode,
     interact::{self, DepositRequested},
     physics::{
         self, CARGO_MODULE_PATH, CargoModule, InWorld, PhysicsWorlds, RawMaterial, WorldId, meters_to_world,
@@ -171,7 +171,7 @@ fn deposit_raw_materials(
 }
 
 /// Takes in the raw materials that touch a construction site, as long as it still needs them, and builds the cargo
-/// module once it has enough of each.
+/// module once it has enough of each. In free mode it is built right away.
 /// After the step, as bodies can't be destroyed during it.
 fn build_constructions(
     mut commands: Commands,
@@ -180,6 +180,7 @@ fn build_constructions(
     mut sites: Query<(Entity, &InWorld, &mut ConstructionSite)>,
     // A filter can only ask whether an entity has a component, not what is in it, so the value is matched below
     raw_materials: Query<&RawMaterial>,
+    free: Res<FreeMode>,
 ) {
     for (site, in_world, mut construction) in &mut sites {
         let world = worlds.get_mut(in_world.0);
@@ -214,7 +215,7 @@ fn build_constructions(
             );
         }
 
-        if construction.is_complete() {
+        if construction.is_complete() || free.0 {
             let (position, angle) = {
                 let body = world.bodies[&site].borrow();
                 (body.get_position(), body.get_angle())

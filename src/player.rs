@@ -9,6 +9,7 @@ use crate::{
     terminal::TerminalScreen,
     inventory::InventoryScreen,
     crafting::Upgrades,
+    dash::Dash,
     storage::{ASTRONAUT_CAPACITY, RawStorage},
     stun::Stunned,
     tools::{DrillProgress, ToolEffects},
@@ -51,11 +52,13 @@ pub(crate) enum Equipment {
     Tether,
     /// Chomps asteroid-a and takes in raw materials right in front of the astronaut, see tools.rs
     Claw,
+    /// Fires bullets while the trigger is held, see bullets.rs
+    AutoRifle,
 }
 
 impl Equipment {
     /// Every piece of equipment, in the order North switches through them in sandbox mode
-    pub(crate) const ALL: [Equipment; 7] = [
+    pub(crate) const ALL: [Equipment; 8] = [
         Equipment::Drill,
         Equipment::Emp,
         Equipment::Battery,
@@ -63,6 +66,7 @@ impl Equipment {
         Equipment::Welder,
         Equipment::Tether,
         Equipment::Claw,
+        Equipment::AutoRifle,
     ];
 }
 
@@ -71,7 +75,7 @@ pub(crate) const STARTING_EQUIPMENT_SLOTS: usize = 1;
 
 /// Its sprite is chosen by animate_player. Everything else a player needs comes along with it.
 #[derive(Component)]
-#[require(Sprite, ControllerInput, Focus, TerminalScreen, InventoryScreen, ToolEffects, DrillProgress, Upgrades,
+#[require(Sprite, ControllerInput, Focus, TerminalScreen, InventoryScreen, ToolEffects, DrillProgress, Upgrades, Dash,
     RawStorage = RawStorage::new(ASTRONAUT_CAPACITY))]
 pub(crate) struct Player {
     /// 0 to MAX_PLAYERS - 1, in the order the players joined. Picks its minimap slot.
@@ -168,9 +172,10 @@ enum Pose {
     Clawing,
     /// Knocked out, see stun.rs. Drawn at the size of its own art.
     Stunned,
+    AutoRifle,
 }
 
-const POSES: usize = 14;
+const POSES: usize = 15;
 
 /// The image of each pose, in the order of Pose
 const POSE_FILES: [&str; POSES] = [
@@ -188,6 +193,7 @@ const POSE_FILES: [&str; POSES] = [
     "4x/astronaut-claw.png",
     "4x/astronaut-claw-clawing.png",
     "4x/astronaut-stunned.png",
+    "4x/astronaut-auto-rifle-idle.png",
 ];
 
 const fn rgb(hex: u32) -> [u8; 3] {
@@ -198,11 +204,11 @@ const fn rgb(hex: u32) -> [u8; 3] {
 /// The lightest green, #9bbc0f, is the color of power, so it stays the same for everyone.
 const DRAWN_COLORS: [[u8; 3]; 4] = [rgb(0x0f380f), rgb(0x306230), rgb(0x6a931e), rgb(0x8bac0f)];
 
-/// What each player's astronaut is drawn with instead of DRAWN_COLORS, by player number: blue, red, purple, yellow.
+/// What each player's astronaut is drawn with instead of DRAWN_COLORS, by player number: blue, orange, purple, yellow.
 /// The same lightness steps as the Game Boy greens, turned to another hue.
 const PLAYER_PALETTES: [[[u8; 3]; 4]; MAX_PLAYERS] = [
     [rgb(0x242856), rgb(0x484e89), rgb(0x4f81db), rgb(0x529dff)],
-    [rgb(0x4e1e02), rgb(0x7f4221), rgb(0xcc5c49), rgb(0xf26d64)],
+    [rgb(0x4a2200), rgb(0x8a4500), rgb(0xe07410), rgb(0xff9a2e)],
     [rgb(0x451c40), rgb(0x733f6c), rgb(0xa564be), rgb(0xbd7be8)],
     [rgb(0x2c3200), rgb(0x515b10), rgb(0x948502), rgb(0xb79b04)],
 ];
@@ -359,7 +365,7 @@ fn spawn_all_players(
 }
 
 /// Runs before each step, so the thrust is applied once per step
-fn drive_players(
+pub(crate) fn drive_players(
     worlds: NonSend<PhysicsWorlds>,
     players: Query<(Entity, &InWorld, &ControllerInput), With<Player>>,
     time: Res<Time>,
@@ -449,6 +455,7 @@ fn animate_players(
                 (Some(Equipment::Tether), _) => Pose::Tether,
                 (Some(Equipment::Claw), true) if claw_closed => Pose::Clawing,
                 (Some(Equipment::Claw), _) => Pose::Claw,
+                (Some(Equipment::AutoRifle), _) => Pose::AutoRifle,
                 (Some(Equipment::Drill), false) => Pose::Drill,
                 (Some(Equipment::Emp), false) => Pose::Emp,
                 (Some(Equipment::Drill), true) => Pose::DrillActive,

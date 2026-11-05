@@ -13,6 +13,7 @@ use crate::{
     },
     claw::CLAW_YIELD,
     crafting::{Upgrade, Upgrades},
+    effects::{Smoke, Twinkle},
     player::{Equipment, Player},
     storage::RawStorage,
     stun::{DRILL_STUN_SECONDS, Stun},
@@ -158,7 +159,7 @@ fn use_tool(
     let active = match player.in_hands {
         // Grabbing, see grab above
         None => controller_input.use_held,
-        Some(Equipment::Battery | Equipment::Schematic | Equipment::Tether) => false,
+        Some(Equipment::Battery | Equipment::Schematic | Equipment::Tether | Equipment::AutoRifle) => false,
         Some(Equipment::Drill | Equipment::Welder | Equipment::Claw) => controller_input.use_held,
         // Stays active until its animation has played, see animate_player
         Some(Equipment::Emp) => {
@@ -281,6 +282,8 @@ fn use_claws(
                 if !world.bodies.contains_key(&caught) || !storage.add(material) {
                     continue;
                 }
+                let position = to_vec2(world.bodies[&caught].borrow().get_position());
+                commands.trigger(Twinkle { world: in_world.0, position });
                 world.remove(caught);
                 commands.entity(caught).despawn();
             }
@@ -412,15 +415,24 @@ pub(crate) fn break_asteroid_a(
     worlds.get_mut(id).remove(chunk);
     commands.entity(chunk).despawn();
 
+    // Only a claw has a storage to take it into
+    let twinkle = Twinkle { world: id, position: to_vec2(position) };
     let Some(material) = roll_yield(yields) else {
+        if storage.is_some() {
+            commands.trigger(twinkle);
+        }
         return;
     };
-    if storage.is_some_and(|storage| storage.add(material)) {
+    if let Some(storage) = storage && storage.add(material) {
+        commands.trigger(twinkle);
         return;
     }
     let spawned = spawn_prefab(commands, asset_server, worlds, id, material.path(), position, angle, material);
     if let Some(spawned) = spawned {
         worlds.get(id).bodies[&spawned].borrow_mut().set_linear_velocity(velocity);
+        if matches!(material, RawMaterial::Metal | RawMaterial::Ice) {
+            commands.trigger(Smoke { world: id, entity: spawned });
+        }
     }
 }
 

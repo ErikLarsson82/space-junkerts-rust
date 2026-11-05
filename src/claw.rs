@@ -6,7 +6,8 @@ use bevy::prelude::*;
 use box2d_rs::b2_fixture::FixturePtr;
 
 use crate::{
-    physics::{self, AsteroidA, CargoModule, InWorld, PhysicsWorlds, RawMaterial, UserData},
+    effects::Twinkle,
+    physics::{self, AsteroidA, CargoModule, InWorld, PhysicsWorlds, RawMaterial, UserData, to_vec2},
     power::{Powered, UsesPower},
     storage::RawStorage,
     tools::break_asteroid_a,
@@ -77,6 +78,8 @@ fn chomp(
                 if !world.bodies.contains_key(&entity) || !hold.add(material) {
                     continue;
                 }
+                let position = to_vec2(world.bodies[&entity].borrow().get_position());
+                commands.trigger(Twinkle { world: in_world.0, position });
                 world.remove(entity);
                 commands.entity(entity).despawn();
             }
