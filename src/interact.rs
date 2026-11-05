@@ -7,7 +7,10 @@ use box2d_rs::b2_math::B2vec2;
 
 use crate::{
     ControllerInput,
-    physics::{self, InWorld, InteractableDef, PIXELS_PER_METER, PhysicsDebug, PhysicsWorlds, WorldId, to_b2, world_to_meters},
+    physics::{
+        self, ART_PIXELS_PER_METER, InWorld, InteractableDef, PIXELS_PER_METER, PhysicsDebug, PhysicsWorlds, WorldId, to_b2,
+        world_to_meters,
+    },
     player::{ASTRONAUT_PATH, Equipment, Player, PlayerParts},
     inventory::{CargoInventory, InventoryScreen},
     power::Powered,
@@ -29,11 +32,15 @@ const HELP_TEXT_GAP: f32 = 0.4;
 // How long each frame of an animation is shown
 const FRAME_SECONDS: f32 = 0.1;
 
-// A lit up interactable flashes in this color and sends out a ring, once every this many seconds
+// A lit up interactable flashes in this color, and its brackets pulse out once every this many seconds
 const GLOW_COLOR: Color = Color::srgb(1., 0.8, 0.2);
 const GLOW_SECONDS: f32 = 1.2;
-// How far the ring gets before it has faded, as a multiple of the interactable's radius
-const GLOW_RING_GROWTH: f32 = 1.8;
+// One pixel of the 1x art, which the brackets are drawn in
+const PIXEL: f32 = PIXELS_PER_METER / ART_PIXELS_PER_METER;
+// How long each arm of a bracket is, past its corner, in pixels of the 1x art
+const BRACKET_ARM: f32 = 2.;
+// How far out the brackets of an interactable that isn't focused pulse, in pixels of the 1x art
+const BRACKET_PULSE: f32 = 3.;
 
 /// What happens when the player interacts with something
 #[derive(Clone, Copy, PartialEq)]
@@ -118,6 +125,30 @@ impl HelpTextSprites {
             Action::Deposit => Some(&self.deposit),
             Action::Revive => Some(&self.revive),
         }
+    }
+}
+
+/// The brackets round a lit up interactable: two bars for each corner, children of it
+#[derive(Component)]
+struct Brackets([Entity; 8]);
+
+/// A bar of a bracket, along x when `horizontal`, at the corner `corner` points to, as signs of x and y
+#[derive(Component)]
+struct BracketBar {
+    corner: Vec2,
+    horizontal: bool,
+}
+
+impl BracketBar {
+    /// Where it is, from the middle of the interactable, with the corner `corner` pixels out both ways
+    fn translation(&self, corner: f32) -> Vec3 {
+        let center = if self.horizontal {
+            Vec2::new(corner - BRACKET_ARM / 2., corner)
+        } else {
+            Vec2::new(corner, corner - (BRACKET_ARM + 1.) / 2.)
+        };
+        // In front of the interactable's art
+        (center * self.corner * PIXEL).extend(0.1)
     }
 }
 
@@ -321,40 +352,75 @@ fn scan_interactables(
     }
 }
 
-/// Lit up interactables flash and send out a ring. The focused one stays bright and keeps a ring around it.
+/// Lit up interactables flash, and get pixel brackets at the corners round them, which pulse out and fade. The
+/// focused one stays bright, with its brackets steady and tight round it.
 fn glow_interactables(
+    mut commands: Commands,
     time: Res<Time>,
     focuses: Query<&Focus>,
-    // An interactable without art of its own only gets the rings
-    mut interactables: Query<(Entity, &Interactable, &GlobalTransform, Option<&mut Sprite>)>,
-    mut gizmos: Gizmos,
+    // An interactable without art of its own only gets the brackets
+    mut interactables: Query<(Entity, &Interactable, &InWorld, Option<&mut Sprite>, Option<&Brackets>)>,
+    mut bars: Query<(&BracketBar, &mut Transform, &mut Sprite), Without<Interactable>>,
 ) {
     // Goes from 0 to 1 over and over
     let pulse = (time.elapsed_secs() / GLOW_SECONDS).fract();
 
-    for (entity, interactable, transform, mut sprite) in &mut interactables {
+    for (entity, interactable, in_world, mut sprite, brackets) in &mut interactables {
         if !interactable.lit {
             if let Some(sprite) = &mut sprite
                 && sprite.color != Color::WHITE
             {
                 sprite.color = Color::WHITE;
             }
+            if let Some(brackets) = brackets {
+                for bar in brackets.0 {
+                    commands.entity(bar).despawn();
+                }
+                commands.entity(entity).remove::<Brackets>();
+            }
             continue;
         }
-        let position = transform.translation().truncate();
-        let radius = interactable.radius * PIXELS_PER_METER;
 
         let focused = focuses.iter().any(|focus| focus.0 == Some(entity));
-        if focused {
-            gizmos.circle_2d(position, radius, GLOW_COLOR);
-        }
         if let Some(sprite) = &mut sprite {
             sprite.color = if focused { GLOW_COLOR } else { GLOW_COLOR.mix(&Color::WHITE, pulse) };
         }
-        let ring_radius = radius * (1. + pulse * (GLOW_RING_GROWTH - 1.));
-        gizmos.circle_2d(position, ring_radius, GLOW_COLOR.with_alpha(1. - pulse));
+
+        // Whole pixels, so they move pixel by pixel like the art. The corners are just outside the interactable.
+        let reach = (interactable.radius * PIXELS_PER_METER / PIXEL).round();
+        let out = if focused { 0. } else { (pulse * BRACKET_PULSE).floor() + 1. };
+        let corner = reach + out;
+        let color = GLOW_COLOR.with_alpha(if focused { 1. } else { 1. - pulse });
+
+        let Some(brackets) = brackets else {
+            let bars = std::array::from_fn(|index| {
+                let bar = BracketBar {
+                    corner: Vec2::new(if index % 2 == 0 { 1. } else { -1. }, if index % 4 < 2 { 1. } else { -1. }),
+                    horizontal: index < 4,
+                };
+                // The horizontal bar has the corner pixel, so the bars don't overlap where they meet
+                let size = if bar.horizontal { Vec2::new(BRACKET_ARM + 1., 1.) } else { Vec2::new(1., BRACKET_ARM) };
+                let translation = bar.translation(corner);
+                commands.spawn((
+                    bar,
+                    Sprite::from_color(color, size * PIXEL),
+                    Transform::from_translation(translation),
+                    in_world.0.render_layers(),
+                    ChildOf(entity),
+                )).id()
+            });
+            commands.entity(entity).insert(Brackets(bars));
+            continue;
+        };
+        for bar in brackets.0 {
+            if let Ok((bar, mut transform, mut sprite)) = bars.get_mut(bar) {
+                transform.translation = bar.translation(corner);
+                sprite.color = color;
+            }
+        }
     }
 }
+
 
 /// Right bumper performs the action of the interactable the player's crosshair is on
 pub(crate) fn interact(

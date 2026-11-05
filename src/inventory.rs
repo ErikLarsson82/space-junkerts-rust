@@ -8,7 +8,8 @@ use crate::{
     camera::MINIMAP_SIZE,
     interact,
     derelict::Derelict,
-    physics::{CargoModule, InWorld, RawMaterial},
+    effects::Gain,
+    physics::{CargoModule, InWorld, RawMaterial, world_to_meters},
     player::{Equipment, Player, PlayerParts},
     storage::RawStorage,
 };
@@ -30,6 +31,9 @@ const GRID_TOP: f32 = 114.;
 
 const HELP_TEXT_SIZE: f32 = 28.;
 const HELP_TEXT_COLOR: Color = Color::srgb(0.6, 0.8, 0.2);
+// Why an electronic circuit can't be taken, shown in place of its name
+const NEEDS_CLAW: &str = "Need storage (handheld claw)";
+const STORAGE_FULL: &str = "Your storage is full";
 // Covers the minimap while the inventory is open
 const BACKGROUND_COLOR: Color = Color::srgba(0.03, 0.08, 0.03, 0.9);
 
@@ -50,10 +54,19 @@ pub(crate) struct CargoInventory([Option<Item>; SLOTS]);
 impl CargoInventory {
     /// Puts equipment in the first free slot, if there is one
     pub(crate) fn put(&mut self, equipment: Equipment) -> bool {
+        self.put_item(Item::Equipment(equipment))
+    }
+
+    /// Puts an electronic circuit in the first free slot, if there is one
+    pub(crate) fn put_electronic_circuit(&mut self) -> bool {
+        self.put_item(Item::ElectronicCircuit)
+    }
+
+    fn put_item(&mut self, item: Item) -> bool {
         let Some(slot) = self.0.iter_mut().find(|slot| slot.is_none()) else {
             return false;
         };
-        *slot = Some(Item::Equipment(equipment));
+        *slot = Some(item);
         true
     }
 }
@@ -70,12 +83,14 @@ pub(crate) struct InventoryScreen {
     cargo: Option<Entity>,
     /// Index in the slots
     selected: usize,
+    /// Why what was chosen didn't happen, shown in place of the name of what is selected until the selection moves
+    message: Option<&'static str>,
 }
 
 impl InventoryScreen {
     /// Opens the inventory of a cargo spot, with the top left square selected
     pub(crate) fn open(&mut self, cargo: Entity) {
-        *self = Self { cargo: Some(cargo), selected: 0 };
+        *self = Self { cargo: Some(cargo), ..default() };
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -312,11 +327,12 @@ fn add_inventory_uis(
 /// in the selected slot, or puts down what is in the player's hands in an empty slot, and East (B / circle) closes
 /// the inventory.
 fn use_inventories(
-    mut players: Query<(&ControllerInput, &mut InventoryScreen, &mut Player, &mut RawStorage)>,
+    mut commands: Commands,
+    mut players: Query<(&ControllerInput, &mut InventoryScreen, &InWorld, &Transform, &mut Player, &mut RawStorage)>,
     mut cargos: Query<&mut CargoInventory>,
     mut picked_up: MessageWriter<PickedUp>,
 ) {
-    for (controller_input, mut screen, mut player, mut carried) in &mut players {
+    for (controller_input, mut screen, in_world, transform, mut player, mut carried) in &mut players {
         let Some(cargo) = screen.cargo else {
             continue;
         };
@@ -329,18 +345,25 @@ fn use_inventories(
             let column = (screen.selected % COLUMNS) as i32 + controller_input.menu_move.x;
             let row = (screen.selected / COLUMNS) as i32 + controller_input.menu_move.y;
             screen.selected = row.rem_euclid(ROWS as i32) as usize * COLUMNS + column.rem_euclid(COLUMNS as i32) as usize;
+            screen.message = None;
         }
 
         let slot = &mut inventory.0[screen.selected];
-        // With the claw in the hands, an electronic circuit goes into what the player carries, if there is room.
-        // The panel stays open, so the player can take the next one.
-        let clawable = *slot == Some(Item::ElectronicCircuit) && player.in_hands == Some(Equipment::Claw);
         // Only equipment can be held, other items stay where they are
         let holdable = matches!(slot, None | Some(Item::Equipment(_)));
-        if controller_input.menu_select && clawable {
-            if carried.add(RawMaterial::ElectronicCircuit) {
+        // With the claw in the hands, an electronic circuit goes into what the player carries, if there is room.
+        // The panel stays open, so the player can take the next one. Otherwise it says why it can't be taken.
+        if controller_input.menu_select && *slot == Some(Item::ElectronicCircuit) {
+            screen.message = if player.in_hands != Some(Equipment::Claw) {
+                Some(NEEDS_CLAW)
+            } else if carried.add(RawMaterial::ElectronicCircuit) {
                 *slot = None;
-            }
+                let position = world_to_meters(in_world.0, transform.translation.truncate());
+                commands.trigger(Gain { world: in_world.0, position, amount: 1 });
+                None
+            } else {
+                Some(STORAGE_FULL)
+            };
         } else if controller_input.menu_select && holdable {
             match *slot {
                 // Picked up into a free equipment slot, or swapped with what is in the hands when there is none.
@@ -410,6 +433,7 @@ fn draw_inventories(
 
         // An empty slot tells what swapping would put in it
         let name = match (inventory.0[screen.selected], player.in_hands) {
+            _ if let Some(message) = screen.message => message.to_owned(),
             (Some(item), _) => item_name(item).to_owned(),
             (None, Some(in_hands)) => format!("Empty (place {})", equipment_name(in_hands)),
             (None, None) => "Empty".to_owned(),

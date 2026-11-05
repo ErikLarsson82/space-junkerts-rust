@@ -59,6 +59,29 @@
 			[
 				
 				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : 0,
+							"y" : -0.8771669864654541
+						},
+						"radius" : 0.03399300575256348
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"bool" : true,
+							"name" : "exhaust"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "exhaust_fixture"
+				},
+				
+				{
 					"density" : 1,
 					"friction" : 0.2,
 					"name" : "enemy_ship_fixture",
@@ -149,13 +172,13 @@
 				}
 			],
 			"linearVelocity" : 0,
-			"massData-I" : 0.4671360850334167,
+			"massData-I" : 0.4699313342571259,
 			"massData-center" : 
 			{
-				"x" : 9.000140721582284e-08,
-				"y" : -0.1221782937645912
+				"x" : 8.979417032151105e-08,
+				"y" : -0.1239168047904968
 			},
-			"massData-mass" : 1.572875738143921,
+			"massData-mass" : 1.576505899429321,
 			"name" : "enemy_ship_body",
 			"position" : 0,
 			"type" : 2

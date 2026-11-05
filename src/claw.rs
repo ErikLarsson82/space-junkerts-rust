@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use box2d_rs::b2_fixture::FixturePtr;
 
 use crate::{
-    effects::Twinkle,
+    effects::{Gain, Twinkle},
     physics::{self, AsteroidA, CargoModule, InWorld, PhysicsWorlds, RawMaterial, UserData, to_vec2},
     power::{Powered, UsesPower},
     storage::RawStorage,
@@ -80,6 +80,7 @@ fn chomp(
                 }
                 let position = to_vec2(world.bodies[&entity].borrow().get_position());
                 commands.trigger(Twinkle { world: in_world.0, position });
+                commands.trigger(Gain { world: in_world.0, position, amount: 1 });
                 world.remove(entity);
                 commands.entity(entity).despawn();
             }

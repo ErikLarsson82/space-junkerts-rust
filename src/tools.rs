@@ -13,7 +13,8 @@ use crate::{
     },
     claw::CLAW_YIELD,
     crafting::{Upgrade, Upgrades},
-    effects::{Smoke, Twinkle},
+    effects::{Gain, Smoke, Twinkle},
+    particles::{Burst, DEBRIS, DRILL_BITE, DRILL_GLANCE},
     player::{Equipment, Player},
     storage::RawStorage,
     stun::{DRILL_STUN_SECONDS, Stun},
@@ -30,7 +31,7 @@ const DRILL_FORCE: f32 = 2.;
 // A running drill breaks every weld this close to it, anywhere from the astronaut to DRILL_REACH, in meters
 const DRILL_WELD_RADIUS: f32 = 0.15;
 // How long the drill has to work on the big asteroid to break off an asteroid-a
-const DRILL_SECONDS_PER_CHUNK: f32 = 1.5;
+pub(crate) const DRILL_SECONDS_PER_CHUNK: f32 = 1.5;
 // Where a chunk breaks off, from where the drill hits: back towards the astronaut and out to one side, in meters.
 // To the side so it doesn't land on the astronaut, which is right behind the drill.
 const CHUNK_BACK: f32 = 0.2;
@@ -79,8 +80,6 @@ const TETHER_STRAINED_COLOR: Color = Color::srgb(1., 0.15, 0.1);
 /// What draw_tool_effects shows for a player, in bevy world units
 #[derive(Component, Default)]
 pub(crate) struct ToolEffects {
-    /// Where the drill is drilling
-    drill_hit: Option<Vec2>,
     /// Where the EMP went off, and how many seconds ago
     blast: Option<(Vec2, f32)>,
 }
@@ -284,6 +283,7 @@ fn use_claws(
                 }
                 let position = to_vec2(world.bodies[&caught].borrow().get_position());
                 commands.trigger(Twinkle { world: in_world.0, position });
+                commands.trigger(Gain { world: in_world.0, position, amount: 1 });
                 world.remove(caught);
                 commands.entity(caught).despawn();
             }
@@ -300,9 +300,10 @@ fn drill(
     asset_server: Res<AssetServer>,
     mut worlds: NonSendMut<PhysicsWorlds>,
     time: Res<Time>,
-    mut players: Query<(Entity, &Player, &InWorld, &mut ToolEffects, &mut DrillProgress, &Upgrades)>,
+    mut players: Query<(Entity, &Player, &InWorld, &mut DrillProgress, &Upgrades)>,
     asteroids: Query<(), With<Asteroid>>,
     mut asteroid_as: Query<&mut DrillHits, With<AsteroidA>>,
+    astronauts: Query<(), With<Player>>,
     mut stuns: MessageWriter<Stun>,
 ) {
     // A running drill breaks the welds it reaches
@@ -332,11 +333,10 @@ fn drill(
     // The world and entity of each asteroid-a that was hit enough to break up
     let mut broken: Vec<(WorldId, Entity)> = Vec::new();
 
-    for (entity, player, in_world, mut effects, mut progress, upgrades) in &mut players {
+    for (entity, player, in_world, mut progress, upgrades) in &mut players {
         // How much of the usual time it takes the drill to do its work
         let drill_time = DRILL_TIME_PER_UPGRADE.powi(upgrades.level(Upgrade::Drill) as i32);
-        effects.drill_hit = None;
-        let drilled = drill_once(&worlds, entity, player, in_world.0, &mut effects);
+        let drilled = drill_once(&worlds, entity, player, in_world.0);
         // Whatever it is on, as it is only an astronaut that the stun works on
         if let Some(astronaut) = drilled.as_ref().and_then(|(target, ..)| target.borrow().get_user_data()?.entity) {
             stuns.write(Stun { astronaut, seconds: Some(DRILL_STUN_SECONDS) });
@@ -345,6 +345,14 @@ fn drill(
             let entity = target.borrow().get_user_data()?.entity?;
             (asteroids.contains(entity) || asteroid_as.contains(entity)).then_some(entity)
         });
+        // A spray back at the driller, a big one when the drill does something to what it is on
+        if let Some((target, point, direction)) = &drilled {
+            let hit = target.borrow().get_user_data().and_then(|data| data.entity);
+            let works = target_entity.is_some() || hit.is_some_and(|hit| astronauts.contains(hit));
+            let velocity = to_vec2(target.borrow().get_linear_velocity_from_world_point(*point));
+            let style = if works { DRILL_BITE } else { DRILL_GLANCE };
+            commands.trigger(Burst { world: in_world.0, position: to_vec2(*point), velocity, direction: -*direction, style });
+        }
         // Counts down whatever the drill is on, so letting go of the trigger doesn't skip it
         progress.cooldown = (progress.cooldown - time.delta_secs()).max(0.);
         if target_entity.is_none() || progress.target != target_entity {
@@ -414,6 +422,7 @@ pub(crate) fn break_asteroid_a(
     };
     worlds.get_mut(id).remove(chunk);
     commands.entity(chunk).despawn();
+    commands.trigger(Burst { world: id, position: to_vec2(position), velocity: to_vec2(velocity), direction: Vec2::X, style: DEBRIS });
 
     // Only a claw has a storage to take it into
     let twinkle = Twinkle { world: id, position: to_vec2(position) };
@@ -425,6 +434,7 @@ pub(crate) fn break_asteroid_a(
     };
     if let Some(storage) = storage && storage.add(material) {
         commands.trigger(twinkle);
+        commands.trigger(Gain { world: id, position: to_vec2(position), amount: 1 });
         return;
     }
     let spawned = spawn_prefab(commands, asset_server, worlds, id, material.path(), position, angle, material);
@@ -453,7 +463,6 @@ fn drill_once(
     entity: Entity,
     player: &Player,
     id: WorldId,
-    effects: &mut ToolEffects,
 ) -> Option<(BodyPtr<UserData>, B2vec2, Vec2)> {
     if player.in_hands != Some(Equipment::Drill) || !player.active {
         return None;
@@ -466,12 +475,11 @@ fn drill_once(
     let (target, point) = world.ray_cast(entity, from, to)?;
     let direction = (to_vec2(to) - to_vec2(from)).normalize();
     target.borrow_mut().apply_force(to_b2(direction * DRILL_FORCE), point, true);
-    effects.drill_hit = Some(meters_to_world(id, to_vec2(point)));
     Some((target, point, direction))
 }
 
-/// Placeholders until there is art: sparks where the drill hits, a ring where the EMP went off, and a line for
-/// every tether. Welds have art, see welder.rs.
+/// Placeholders until there is art: a ring where the EMP went off, and a line for every tether. Welds have art, see
+/// welder.rs, and the drill sprays particles, see drill.
 fn draw_tool_effects(
     time: Res<Time>,
     worlds: NonSend<PhysicsWorlds>,
@@ -501,11 +509,6 @@ fn draw_tool_effects(
     });
 
     for mut effects in &mut players {
-        if let Some(position) = effects.drill_hit {
-            // A new size every frame makes it flicker
-            gizmos.circle_2d(position, 4. + fastrand::f32() * 8., EFFECT_COLOR);
-        }
-
         if let Some((position, seconds)) = &mut effects.blast {
             *seconds += time.delta_secs();
             let progress = *seconds / EMP_RING_SECONDS;

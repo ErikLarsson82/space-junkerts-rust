@@ -39,18 +39,31 @@ pub(crate) fn load_json(path: &str) -> Value {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-/// The body of a RUBE file that is the prefab: the first one that is not only there to mark a turret nozzle
+// The custom properties of bodies that are only there to mark a spot on a prefab, without fixtures of their own
+const SPOT_PROPERTIES: [&str; 2] = ["turret_nozzle", "asteroid_chute"];
+
+/// The body of a RUBE file that is the prefab: the first one that is not only there to mark a spot
 pub(crate) fn prefab_body_json(json: &Value) -> Option<&Value> {
-    json["body"].as_array()?.iter().find(|body| !json_custom_bool(body, "turret_nozzle"))
+    json["body"].as_array()?.iter().find(|body| !SPOT_PROPERTIES.iter().any(|property| json_custom_bool(body, property)))
 }
 
-/// Where the guns of a prefab shoot from, relative to its body. Each is a body of its own in RUBE, without fixtures,
-/// with the custom property turret_nozzle. The prefab's body is not turned in the file.
+/// Where the guns of a prefab shoot from, relative to its body
 pub(crate) fn turret_nozzles(path: &str) -> Vec<B2vec2> {
+    spots(path, "turret_nozzle")
+}
+
+/// Where a drill station's asteroid-a come out, relative to its body
+pub(crate) fn asteroid_chutes(path: &str) -> Vec<B2vec2> {
+    spots(path, "asteroid_chute")
+}
+
+/// The spots of a prefab marked with `property`, relative to its body. Each is a body of its own in RUBE, without
+/// fixtures. The prefab's body is not turned in the file.
+fn spots(path: &str, property: &str) -> Vec<B2vec2> {
     let json = load_json(path);
     let origin = prefab_body_json(&json).map(|body| json_vec2(&body["position"])).unwrap_or(B2vec2::zero());
     json["body"].as_array().into_iter().flatten()
-        .filter(|body| json_custom_bool(body, "turret_nozzle"))
+        .filter(|body| json_custom_bool(body, property))
         .map(|body| json_vec2(&body["position"]) - origin)
         .collect()
 }

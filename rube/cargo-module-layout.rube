@@ -42,7 +42,21 @@
   [
     
     {
+      "class" : "fixture",
+      "displayName" : "cargo",
+      "name" : "cargo",
+      "type" : "bool"
+    },
+    
+    {
       "class" : "body",
+      "displayName" : "portal_to",
+      "name" : "portal_to",
+      "type" : "string"
+    },
+    
+    {
+      "class" : "fixture",
       "displayName" : "portal_to",
       "name" : "portal_to",
       "type" : "string"
@@ -53,20 +67,6 @@
       "displayName" : "battery",
       "name" : "battery",
       "type" : "int"
-    },
-    
-    {
-      "class" : "fixture",
-      "displayName" : "cargo",
-      "name" : "cargo",
-      "type" : "bool"
-    },
-    
-    {
-      "class" : "fixture",
-      "displayName" : "portal_to",
-      "name" : "portal_to",
-      "type" : "string"
     },
     
     {

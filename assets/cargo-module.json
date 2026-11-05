@@ -13,9 +13,32 @@
 			[
 				
 				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : -0.2252252101898193,
+							"y" : -0.2288564145565033
+						},
+						"radius" : 0.1435372978448868
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "portal_to",
+							"string" : "cargo-module-layout"
+						}
+					],
+					"friction" : 0.2,
+					"name" : "portal_fixture",
+					"sensor" : true
+				},
+				
+				{
 					"density" : 4,
 					"friction" : 0.2,
-					"name" : "cargo-module-fixture",
+					"name" : "cargo_module_fixture",
 					"polygon" : 
 					{
 						"vertices" : 
@@ -59,29 +82,6 @@
 					"density" : 1,
 					"friction" : 0.2,
 					"name" : "power-indicator",
-					"sensor" : true
-				},
-				
-				{
-					"circle" : 
-					{
-						"center" : 
-						{
-							"x" : -0.2252252101898193,
-							"y" : -0.2288564145565033
-						},
-						"radius" : 0.1435372978448868
-					},
-					"customProperties" : 
-					[
-						
-						{
-							"name" : "portal_to",
-							"string" : "cargo-module-layout"
-						}
-					],
-					"friction" : 0.2,
-					"name" : "portal_fixture",
 					"sensor" : true
 				}
 			],

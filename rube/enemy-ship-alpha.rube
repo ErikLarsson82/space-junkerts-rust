@@ -46,6 +46,13 @@
       "displayName" : "turret_nozzle",
       "name" : "turret_nozzle",
       "type" : "bool"
+    },
+    
+    {
+      "class" : "fixture",
+      "displayName" : "exhaust",
+      "name" : "exhaust",
+      "type" : "bool"
     }
   ],
   "metaworld" : 
@@ -129,17 +136,45 @@
                 0.3197356760501862
               ]
             }
+          },
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
+                "bool" : true,
+                "name" : "exhaust"
+              }
+            ],
+            "density" : 1,
+            "friction" : 0.2,
+            "id" : 2,
+            "name" : "exhaust_fixture",
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.03399300575256348,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ 0.0 ],
+              "y" : [ -0.8771669864654541 ]
+            }
           }
         ],
         "id" : 1,
         "linearVelocity" : 0,
-        "massData-I" : 0.4671360850334167,
+        "massData-I" : 0.4699313342571259,
         "massData-center" : 
         {
-          "x" : 9.000140721582284e-08,
-          "y" : -0.1221782937645912
+          "x" : 8.979417032151105e-08,
+          "y" : -0.1239168047904968
         },
-        "massData-mass" : 1.572875738143921,
+        "massData-mass" : 1.576505899429321,
         "name" : "enemy_ship_body",
         "position" : 0,
         "type" : "dynamic"

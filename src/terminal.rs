@@ -20,12 +20,15 @@ use crate::{
     camera::{MainView, view_names, view_options},
     crafting::{Recipe, Upgrade, Upgrades, can_afford, pay},
     derelict::Derelict,
+    drill_station::DrillStation,
+    effects::Gain,
     enemy::DistressCall,
     interact::{BatteryCharge, Interactable, ON_BOARD_CAPACITY},
     inventory::{CargoInventory, equipment_name},
-    physics::{InWorld, PhysicsWorlds, RawMaterial, WorldId},
+    physics::{InWorld, PhysicsWorlds, RawMaterial, ShipAlpha, WorldId, world_to_meters},
     player::{PERSONAL_CAPACITY, Player, PlayerParts},
     power::Powered,
+    spacecraft::{self, Fuel, Spacecraft, SpacecraftPart, Victory},
     storage::{ASTRONAUT_CAPACITY_PER_UPGRADE, RawStorage},
 };
 
@@ -55,6 +58,10 @@ enum Menu {
     Upgrade,
     /// The sticks fly the ship module the terminal is in, see pilot.rs. Has no entries, back stops piloting.
     Pilot,
+    /// The parts of the spacecraft, paid for with what the ship module stores, see spacecraft.rs
+    BuildSpacecraft,
+    /// What the spacecraft still needs, and travelling away in it once it has it all
+    SpaceTravel,
 }
 
 /// Which battery is being charged, from the other one
@@ -92,6 +99,12 @@ enum Task {
     Upgrade(Upgrade),
     /// Lures an enemy ship in, see enemy.rs
     DistressCall,
+    /// Switches the drill station the terminal is in on or off, see drill_station.rs
+    ToggleDrillStation,
+    /// Builds a part of the spacecraft, with what the module stores
+    Build(SpacecraftPart),
+    /// Travels away in the spacecraft, which shows the victory
+    Travel,
 }
 
 /// What the Camera menu lists: the worlds the main view can show, with a name each and whether the module it is the
@@ -119,9 +132,38 @@ impl Views {
     }
 }
 
+/// The kind of ship module a terminal is in, which decides what its root menu has
+#[derive(Clone, Copy)]
+enum ModuleKind {
+    /// Only switches the drill station on and off. It is on when true.
+    DrillStation(bool),
+    /// Only pilots the ship
+    ShipAlpha,
+    /// Everything else, as in a cargo module, or a terminal in no module
+    Other,
+}
+
+impl ModuleKind {
+    fn of(drill_station: Option<&DrillStation>, ship_alpha: bool) -> Self {
+        match drill_station {
+            Some(station) => ModuleKind::DrillStation(station.on),
+            None if ship_alpha => ModuleKind::ShipAlpha,
+            None => ModuleKind::Other,
+        }
+    }
+}
+
 impl Menu {
     /// The entries of the menu, made up as the game goes for the ones that change
-    fn current_entries(self, sandbox: bool, views: &Views) -> Vec<(String, Command)> {
+    fn current_entries(
+        self,
+        sandbox: bool,
+        views: &Views,
+        module: ModuleKind,
+        spacecraft: &Spacecraft,
+        fuel: Fuel,
+    ) -> Vec<(String, Command)> {
+        let entries = || self.entries(sandbox).iter().map(|(name, command)| (name.to_string(), *command));
         match self {
             // A derelict can't be watched until it has power
             Menu::Camera => views.options.iter()
@@ -131,7 +173,26 @@ impl Menu {
                     (false, false) => (name.clone(), Command::Do(Task::View(*id))),
                 })
                 .collect(),
-            _ => self.entries(sandbox).iter().map(|(name, command)| (name.to_string(), *command)).collect(),
+            Menu::Root => match module {
+                ModuleKind::DrillStation(on) => {
+                    let toggle = if on { "Turn drill station off" } else { "Turn drill station on" };
+                    vec![(toggle.to_owned(), Command::Do(Task::ToggleDrillStation))]
+                }
+                ModuleKind::ShipAlpha => vec![("Pilot ship".to_owned(), Command::Open(Menu::Pilot))],
+                ModuleKind::Other => entries().collect(),
+            },
+            // A part that is built can't be built again
+            Menu::BuildSpacecraft => SpacecraftPart::ALL.iter()
+                .map(|&part| match spacecraft.has(part) {
+                    true => (format!("{} (built)", part.name()), Command::Disabled),
+                    false => (format!("Build {}", part.name().to_lowercase()), Command::Do(Task::Build(part))),
+                })
+                .collect(),
+            Menu::SpaceTravel => vec![match spacecraft.can_travel(fuel) {
+                true => ("Travel!".to_owned(), Command::Do(Task::Travel)),
+                false => ("Missing requirements".to_owned(), Command::Disabled),
+            }],
+            _ => entries().collect(),
         }
     }
 }
@@ -144,6 +205,8 @@ impl Menu {
                 ("Pilot ship", Command::Open(Menu::Pilot)),
                 ("Craft item", Command::Open(Menu::Craft)),
                 ("Upgrade astronaut", Command::Open(Menu::Upgrade)),
+                ("Build spacecraft", Command::Open(Menu::BuildSpacecraft)),
+                ("Space travel", Command::Open(Menu::SpaceTravel)),
                 ("Camera", Command::Open(Menu::Camera)),
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
                 ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
@@ -152,8 +215,10 @@ impl Menu {
             ],
             Menu::Root => &[
                 ("Pilot ship", Command::Open(Menu::Pilot)),
-                ("Craft", Command::Open(Menu::Craft)),
+                ("Craft item", Command::Open(Menu::Craft)),
                 ("Upgrade", Command::Open(Menu::Upgrade)),
+                ("Build spacecraft", Command::Open(Menu::BuildSpacecraft)),
+                ("Space travel", Command::Open(Menu::SpaceTravel)),
                 ("Camera", Command::Open(Menu::Camera)),
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
                 ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
@@ -180,7 +245,13 @@ impl Menu {
                 ("Charge on-board battery", Command::Charge(Charge::OnBoard)),
             ],
             // The Camera menu's entries change as the game goes, see current_entries
-            Menu::AstronautInventory | Menu::ModuleInventory | Menu::PowerOff | Menu::Camera | Menu::Pilot => &[],
+            Menu::AstronautInventory
+            | Menu::ModuleInventory
+            | Menu::PowerOff
+            | Menu::Camera
+            | Menu::Pilot
+            | Menu::BuildSpacecraft
+            | Menu::SpaceTravel => &[],
         }
     }
 }
@@ -234,7 +305,7 @@ impl TerminalScreen {
 
     /// The screen only says "Power off": the module it is in has no power. The battery works without it, so
     /// that is how a module gets its power back.
-    fn shows_power_off(&self, powered: &Query<(), With<Powered>>) -> bool {
+    pub(crate) fn shows_power_off(&self, powered: &Query<(), With<Powered>>) -> bool {
         self.menu == Menu::PowerOff
             || self.menu != Menu::Battery && self.module.is_some_and(|module| !powered.contains(module))
     }
@@ -322,8 +393,9 @@ fn stretch_terminal(mut images: Query<&mut ImageNode, (With<TerminalUi>, Added<I
 /// D-pad up and down move through the menu, South (A / cross) chooses, and East (B / circle) goes back.
 /// Back from the root menu closes the terminal.
 fn choose_in_terminals(
-    mut players: Query<(&ControllerInput, &mut TerminalScreen, &InWorld, &mut RawStorage, &mut Player, &mut Upgrades)>,
-    mut modules: Query<&mut RawStorage, Without<TerminalScreen>>,
+    mut commands: Commands,
+    mut players: Query<(&ControllerInput, &mut TerminalScreen, &InWorld, &Transform, &mut RawStorage, &mut Player, &mut Upgrades)>,
+    mut modules: Query<(&mut RawStorage, &InWorld, &Transform), Without<TerminalScreen>>,
     mut cargo_holds: Query<(&InWorld, &mut CargoInventory)>,
     powered: Query<(), With<Powered>>,
     interactables: Query<(&Interactable, Option<&ChildOf>)>,
@@ -333,9 +405,13 @@ fn choose_in_terminals(
     sandbox: Res<Sandbox>,
     free: Res<FreeMode>,
     mut distress_calls: MessageWriter<DistressCall>,
+    mut drill_stations: Query<&mut DrillStation>,
+    ship_alphas: Query<(), With<ShipAlpha>>,
+    mut spacecraft: ResMut<Spacecraft>,
+    mut victories: MessageWriter<Victory>,
 ) {
     let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
-    for (controller_input, mut screen, in_world, mut carried, mut player, mut upgrades) in &mut players {
+    for (controller_input, mut screen, in_world, transform, mut carried, mut player, mut upgrades) in &mut players {
         if !screen.open {
             continue;
         }
@@ -346,7 +422,12 @@ fn choose_in_terminals(
             }
             continue;
         }
-        let entries = screen.menu.current_entries(sandbox.0, &views);
+        let drill_station = screen.module.and_then(|module| drill_stations.get(module).ok());
+        let module = ModuleKind::of(drill_station, screen.module.is_some_and(|module| ship_alphas.contains(module)));
+        // The other modules are tethered to it, so the modules are looked up as the player isn't one of them
+        let ice_in = |entity| modules.get(entity).ok().map(|(stored, ..)| stored.count(RawMaterial::Ice));
+        let fuel = Fuel::new(screen.module.map_or(0, |module| spacecraft::tethered_ice(&worlds, module, ice_in)), free.0);
+        let entries = screen.menu.current_entries(sandbox.0, &views, module, &spacecraft, fuel);
         let Some(task) = choose_in_terminal(controller_input, &mut screen, &entries) else {
             continue;
         };
@@ -361,7 +442,15 @@ fn choose_in_terminals(
             screen.message = Some("Distress call sent. Something is coming.".into());
             continue;
         }
-        let Some(mut stored) = screen.module.and_then(|module| modules.get_mut(module).ok()) else {
+        // A drill station has no storage, so it is done before that is looked for
+        if let Task::ToggleDrillStation = task {
+            if let Some(mut station) = screen.module.and_then(|module| drill_stations.get_mut(module).ok()) {
+                station.on = !station.on;
+                screen.message = Some(if station.on { "Drill station on." } else { "Drill station off." }.into());
+            }
+            continue;
+        }
+        let Some((mut stored, module_world, module_transform)) = screen.module.and_then(|module| modules.get_mut(module).ok()) else {
             screen.message = Some("No ship module connected.".into());
             continue;
         };
@@ -374,12 +463,36 @@ fn choose_in_terminals(
             Task::MoveToModule => match carried.move_into(&mut stored) {
                 0 if carried.total() == 0 => "You carry no raw materials.".into(),
                 0 => "The ship module's storage is full.".into(),
-                moved => format!("Moved {moved} to the ship module."),
+                moved => {
+                    let position = world_to_meters(in_world.0, transform.translation.truncate());
+                    commands.trigger(Gain { world: in_world.0, position, amount: moved });
+                    // And on the outside of the module, for whoever watches it from where it floats
+                    let position = world_to_meters(module_world.0, module_transform.translation.truncate());
+                    commands.trigger(Gain { world: module_world.0, position, amount: moved });
+                    format!("Moved {moved} to the ship module.")
+                }
             },
             Task::Upgrade(upgrade) => {
                 apply_upgrade(upgrade, &mut stored, &mut player, &mut upgrades, &mut carried, sandbox.0 || free.0)
             }
-            Task::View(_) | Task::DistressCall => unreachable!("handled above"),
+            Task::Build(part) => {
+                let name = part.name();
+                if !free.0 && !can_afford(part.cost(), &stored) {
+                    format!("Not enough materials for the {}.", name.to_lowercase())
+                } else {
+                    if !free.0 {
+                        pay(part.cost(), &mut stored);
+                    }
+                    spacecraft.build(part);
+                    format!("{name} built.")
+                }
+            }
+            // Only there to choose when the spacecraft can travel. The ice stays where it is, as the game carries on.
+            Task::Travel => {
+                victories.write(Victory);
+                "The spacecraft travels!".into()
+            }
+            Task::View(_) | Task::DistressCall | Task::ToggleDrillStation => unreachable!("handled above"),
         });
     }
 }
@@ -536,8 +649,13 @@ fn draw_terminals(
     main_view: Res<MainView>,
     sandbox: Res<Sandbox>,
     free: Res<FreeMode>,
+    drill_stations: Query<&DrillStation>,
+    ship_alphas: Query<(), With<ShipAlpha>>,
+    spacecraft: Res<Spacecraft>,
 ) {
     let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
+    // An astronaut tethered to a module isn't one, so what it carries isn't fuel
+    let ice_in = |entity| storages.get(entity).ok().filter(|_| !players.contains(entity)).map(|stored| stored.count(RawMaterial::Ice));
     for (screen, player, carried, parts, upgrades, controller_input) in &players {
         let Some(tui) = parts.terminal.and_then(|terminal| terminals.get_mut(terminal).ok()) else {
             continue;
@@ -558,8 +676,12 @@ fn draw_terminals(
             Menu::Pilot => draw_pilot(tui, screen.module.is_some(), controller_input.ship_thrust > 0.),
             _ => {
                 let stored = screen.module.and_then(|module| storages.get(module).ok());
-                let entries = screen.menu.current_entries(sandbox.0, &views);
-                draw_terminal(screen, tui, player, &batteries, stored, upgrades, &entries, sandbox.0, free.0);
+                let drill_station = screen.module.and_then(|module| drill_stations.get(module).ok());
+                let module = ModuleKind::of(drill_station, screen.module.is_some_and(|module| ship_alphas.contains(module)));
+                let fuel = Fuel::new(screen.module.map_or(0, |module| spacecraft::tethered_ice(&worlds, module, ice_in)), free.0);
+                let entries = screen.menu.current_entries(sandbox.0, &views, module, &spacecraft, fuel);
+                let travel = (screen.menu == Menu::SpaceTravel).then_some((&*spacecraft, fuel));
+                draw_terminal(screen, tui, player, &batteries, stored, upgrades, &entries, sandbox.0, free.0, travel);
             }
         }
     }
@@ -655,6 +777,8 @@ fn draw_terminal(
     entries: &[(String, Command)],
     sandbox: bool,
     free: bool,
+    // What the spacecraft has and needs, on the Space travel menu, with the ice for fuel
+    travel: Option<(&Spacecraft, Fuel)>,
 ) {
     let lines: Vec<Line> = entries.iter().enumerate()
         .map(|(index, (name, command))| {
@@ -674,6 +798,10 @@ fn draw_terminal(
         Some((_, Command::Do(Task::Craft(recipe)))) => {
             Some(needs(if free { "Needs, free in free mode" } else { "Needs" }, recipe.cost(), stored))
         }
+        Some((_, Command::Do(Task::Build(part)))) => {
+            Some(needs(if free { "Needs, free in free mode" } else { "Needs" }, part.cost(), stored))
+        }
+        _ if let Some((spacecraft, fuel)) = travel => Some(requirements(spacecraft, fuel)),
         Some((_, Command::Do(Task::Upgrade(upgrade)))) => {
             let (level, max) = (upgrades.level(*upgrade), upgrade.max_level());
             Some(if level >= max {
@@ -697,6 +825,8 @@ fn draw_terminal(
             Menu::Craft => "Craft item",
             Menu::Camera => "Camera",
             Menu::Upgrade => "Upgrade astronaut",
+            Menu::BuildSpacecraft => "Build spacecraft",
+            Menu::SpaceTravel => "Space travel",
             _ => "Terminal",
         };
         let menu = Paragraph::new(lines).block(Block::bordered().title(title));
@@ -726,6 +856,20 @@ fn draw_terminal(
 }
 
 /// A line for each raw material something costs, with how many the ship module has. Red where it has too few.
+/// A line for each thing the spacecraft needs to travel, green when it has it and red when it doesn't
+fn requirements(spacecraft: &Spacecraft, fuel: Fuel) -> Paragraph<'static> {
+    let line = |text: String, met: bool| if met { Line::from(text).green() } else { Line::from(text).red() };
+    let mut lines: Vec<Line> = SpacecraftPart::ALL.iter()
+        .map(|&part| {
+            let built = spacecraft.has(part);
+            line(format!("{:<20}{:>6}", part.name(), if built { "yes" } else { "no" }), built)
+        })
+        .collect();
+    let ice = format!("{}/{}", fuel.ice, fuel.needed);
+    lines.push(line(format!("{:<20}{:>6}", "Ice for fuel", ice), fuel.is_enough()));
+    Paragraph::new(lines).block(Block::bordered().title("Requirements"))
+}
+
 fn needs(title: &str, cost: &[(RawMaterial, u32)], stored: Option<&RawStorage>) -> Paragraph<'static> {
     let lines: Vec<Line> = cost.iter()
         .map(|&(material, amount)| {

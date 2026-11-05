@@ -43,6 +43,20 @@
     
     {
       "class" : "fixture",
+      "displayName" : "battery",
+      "name" : "battery",
+      "type" : "int"
+    },
+    
+    {
+      "class" : "fixture",
+      "displayName" : "terminal",
+      "name" : "terminal",
+      "type" : "bool"
+    },
+    
+    {
+      "class" : "fixture",
       "displayName" : "portal_to",
       "name" : "portal_to",
       "type" : "string"
@@ -65,11 +79,7 @@
       "useHumanReadableFloats" : true,
       "usePrettyPrint" : true
     },
-    "gravity" : 
-    {
-      "x" : 0,
-      "y" : 0
-    },
+    "gravity" : 0,
     "metabody" : 
     [
       
@@ -206,13 +216,6 @@
         ],
         "id" : 1,
         "linearVelocity" : 0,
-        "massData-I" : 109.4760971069336,
-        "massData-center" : 
-        {
-          "x" : 0.01364581566303968,
-          "y" : 0.6031661629676819
-        },
-        "massData-mass" : 7.492954254150391,
         "name" : "walls",
         "position" : 0,
         "type" : "static"
@@ -224,6 +227,34 @@
         "awake" : true,
         "fixture" : 
         [
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
+                "bool" : true,
+                "name" : "terminal"
+              }
+            ],
+            "density" : 1,
+            "friction" : 0.2,
+            "id" : 3,
+            "name" : "terminal_fixture",
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.1325398087501526,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ -1.559703350067139 ],
+              "y" : [ 3.612821578979492 ]
+            }
+          },
           
           {
             "customProperties" : 
@@ -249,20 +280,41 @@
             ],
             "vertices" : 
             {
-              "x" : [ -1.603622317314148 ],
-              "y" : [ 3.665116071701050 ]
+              "x" : [ -1.019934415817261 ],
+              "y" : [ -0.8135669231414795 ]
+            }
+          },
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
+                "int" : 0,
+                "name" : "battery"
+              }
+            ],
+            "density" : 1,
+            "friction" : 0.2,
+            "id" : 7,
+            "name" : "battery_fixture",
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.3313961923122406,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ 1.561681509017944 ],
+              "y" : [ 3.341828107833862 ]
             }
           }
         ],
         "id" : 2,
         "linearVelocity" : 0,
-        "massData-I" : 1.686818957328796,
-        "massData-center" : 
-        {
-          "x" : -1.603622436523438,
-          "y" : 3.665116071701050
-        },
-        "massData-mass" : 0.1052851229906082,
         "name" : "extra_stuff",
         "position" : 0,
         "type" : "static"

@@ -40,7 +40,7 @@ pub(crate) struct Dash {
 
 impl Dash {
     /// Held long enough to be charging
-    fn charging(&self) -> bool {
+    pub(crate) fn charging(&self) -> bool {
         self.held_seconds.is_some_and(|held| held >= TAP_SECONDS)
     }
 

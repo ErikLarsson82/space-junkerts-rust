@@ -42,6 +42,13 @@
   [
     
     {
+      "class" : "body",
+      "displayName" : "asteroid_chute",
+      "name" : "asteroid_chute",
+      "type" : "bool"
+    },
+    
+    {
       "class" : "fixture",
       "displayName" : "power_indicator",
       "name" : "power_indicator",
@@ -241,6 +248,29 @@
         "linearVelocity" : 0,
         "name" : "drill-station-body",
         "position" : 0,
+        "type" : "static"
+      },
+      
+      {
+        "angle" : 0,
+        "angularVelocity" : 0,
+        "awake" : true,
+        "customProperties" : 
+        [
+          
+          {
+            "bool" : true,
+            "name" : "asteroid_chute"
+          }
+        ],
+        "id" : 2,
+        "linearVelocity" : 0,
+        "name" : "asteroid_spawn_body",
+        "position" : 
+        {
+          "x" : -0.4770725369453430,
+          "y" : 0.5013305544853210
+        },
         "type" : "static"
       }
     ],

@@ -9,6 +9,28 @@
 			"angle" : 0,
 			"angularVelocity" : 0,
 			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : true,
+					"name" : "asteroid_chute"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "asteroid_spawn_body",
+			"position" : 
+			{
+				"x" : -0.4770725369453430,
+				"y" : 0.5013305544853210
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
 			"fixture" : 
 			[
 				
@@ -69,6 +91,32 @@
 						{
 							"x" : 
 							[
+								0.4539438486099243,
+								0.4539438486099243,
+								-0.3440552949905396,
+								-0.3440552949905396
+							],
+							"y" : 
+							[
+								0.08051399886608124,
+								0.8785130977630615,
+								0.8785130977630615,
+								0.08051399886608124
+							]
+						}
+					}
+				},
+				
+				{
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "drill-station-fixture",
+					"polygon" : 
+					{
+						"vertices" : 
+						{
+							"x" : 
+							[
 								0.3474110662937164,
 								0.3474110662937164,
 								-0.2465134859085083,
@@ -106,32 +154,6 @@
 								0.7824109196662903,
 								0.7824109196662903,
 								0.2135786712169647
-							]
-						}
-					}
-				},
-				
-				{
-					"density" : 1,
-					"friction" : 0.2,
-					"name" : "drill-station-fixture",
-					"polygon" : 
-					{
-						"vertices" : 
-						{
-							"x" : 
-							[
-								0.4539438486099243,
-								0.4539438486099243,
-								-0.3440552949905396,
-								-0.3440552949905396
-							],
-							"y" : 
-							[
-								0.08051399886608124,
-								0.8785130977630615,
-								0.8785130977630615,
-								0.08051399886608124
 							]
 						}
 					}
@@ -199,12 +221,12 @@
 				"x" : [ -0.45, 0.45, 0.45, -0.45 ],
 				"y" : [ -0.8750, -0.8750, 0.8750, 0.8750 ]
 			},
-			"file" : "1x/drill-station-module.png",
+			"file" : "1x/drill-station-module-derelict.png",
 			"filter" : 0,
 			"glDrawElements" : [ 0, 1, 2, 2, 3, 0 ],
 			"glTexCoordPointer" : [ 0.0, 0.0, 1, 0.0, 1, 1, 0.0, 1 ],
 			"glVertexPointer" : [ -0.45, -0.8750, 0.45, -0.8750, 0.45, 0.8750, -0.45, 0.8750 ],
-			"name" : "image0",
+			"name" : "image1",
 			"opacity" : 0.5,
 			"scale" : 1.75
 		},
@@ -218,12 +240,12 @@
 				"x" : [ -0.45, 0.45, 0.45, -0.45 ],
 				"y" : [ -0.8750, -0.8750, 0.8750, 0.8750 ]
 			},
-			"file" : "1x/drill-station-module-derelict.png",
+			"file" : "1x/drill-station-module.png",
 			"filter" : 0,
 			"glDrawElements" : [ 0, 1, 2, 2, 3, 0 ],
 			"glTexCoordPointer" : [ 0.0, 0.0, 1, 0.0, 1, 1, 0.0, 1 ],
 			"glVertexPointer" : [ -0.45, -0.8750, 0.45, -0.8750, 0.45, 0.8750, -0.45, 0.8750 ],
-			"name" : "image1",
+			"name" : "image0",
 			"opacity" : 0.5,
 			"scale" : 1.75
 		}

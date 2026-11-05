@@ -33,6 +33,8 @@ const PLAYER_TURN_SPEED: f32 = 3.;
 const PLAYER_TURN_ACCELERATION: f32 = 8.;
 // Turn speed per radian left to turn, which slows the turn down as it gets there
 const PLAYER_TURN_GAIN: f32 = 4.;
+// While a dash charges, the player turns this many times as fast, and picks up and stops the turn as much faster
+const CHARGING_TURN_FACTOR: f32 = 4.;
 
 // How long each frame of an animation is shown
 const FRAME_SECONDS: f32 = 0.1;
@@ -367,10 +369,10 @@ fn spawn_all_players(
 /// Runs before each step, so the thrust is applied once per step
 pub(crate) fn drive_players(
     worlds: NonSend<PhysicsWorlds>,
-    players: Query<(Entity, &InWorld, &ControllerInput), With<Player>>,
+    players: Query<(Entity, &InWorld, &ControllerInput, &Dash), With<Player>>,
     time: Res<Time>,
 ) {
-    for (entity, in_world, controller_input) in &players {
+    for (entity, in_world, controller_input, dash) in &players {
         let Some(body) = worlds.get(in_world.0).bodies.get(&entity) else {
             continue;
         };
@@ -379,16 +381,19 @@ pub(crate) fn drive_players(
         let force = controller_input.movement * body.get_mass() * PLAYER_THRUST;
         body.apply_force_to_center(to_b2(force), true);
 
-        // Turns to face where the player aims, and stops turning when it lets go of the stick
+        // Turns to face where the player aims, and stops turning when it lets go of the stick. Much faster while a
+        // dash charges.
+        let factor = if dash.charging() { CHARGING_TURN_FACTOR } else { 1. };
         let mut wanted_turn = 0.;
         if controller_input.aim != Vec2::ZERO {
             let wanted_angle = controller_input.aim.to_angle() - PLAYER_FACING;
             // The shortest way round, between -PI and PI
             let left_to_turn = (wanted_angle - body.get_angle() + PI).rem_euclid(TAU) - PI;
-            wanted_turn = (left_to_turn * PLAYER_TURN_GAIN).clamp(-PLAYER_TURN_SPEED, PLAYER_TURN_SPEED);
+            let fastest = PLAYER_TURN_SPEED * factor;
+            wanted_turn = (left_to_turn * PLAYER_TURN_GAIN * factor).clamp(-fastest, fastest);
         }
         let turn = body.get_angular_velocity();
-        let max_change = PLAYER_TURN_ACCELERATION * time.delta_secs();
+        let max_change = PLAYER_TURN_ACCELERATION * factor * time.delta_secs();
         body.set_angular_velocity(turn + (wanted_turn - turn).clamp(-max_change, max_change));
     }
 }

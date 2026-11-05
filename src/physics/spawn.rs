@@ -5,6 +5,7 @@ use box2d_rs::b2_math::B2vec2;
 
 use crate::{
     derelict::{Derelict, ModuleArt},
+    drill_station::DrillStation,
     Sandbox,
     power::{UsesPower, spawn_power_indicator},
     claw::{CLAW_MODULE_PATH, ClawModule},
@@ -26,7 +27,7 @@ pub(crate) const ASTEROID_A_PATH: &str = "assets/asteroid-a.json";
 const SHIP_ALPHA_PATH: &str = "assets/ship-alpha.json";
 pub(crate) const CARGO_MODULE_PATH: &str = "assets/cargo-module.json";
 // Bonded to the big asteroid, so it doesn't move
-const DRILL_STATION_PATH: &str = "assets/drill-station-module.json";
+pub(crate) const DRILL_STATION_PATH: &str = "assets/drill-station-module.json";
 const ELECTRONIC_CIRCUIT_PATH: &str = "assets/electronic-circuit.json";
 const METAL_PATH: &str = "assets/metal.json";
 const ICE_PATH: &str = "assets/ice.json";
@@ -64,6 +65,11 @@ pub(crate) struct Asteroid;
 #[derive(Component)]
 #[require(DrillHits)]
 pub(crate) struct AsteroidA;
+
+/// The ship that can be piloted, and nothing else, from its terminal
+#[derive(Component)]
+#[require(UsesPower)]
+pub(crate) struct ShipAlpha;
 
 /// A ship module that stores raw materials
 #[derive(Component)]
@@ -171,14 +177,14 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
             }
             "spawn_asteroid" => spawn_prefab(commands, asset_server, worlds, id, ASTEROID_PATH, position, angle, Asteroid),
             // It has no battery of its own, so it runs on what it is tethered to
-            "spawn_ship_alpha" => spawn_prefab(commands, asset_server, worlds, id, SHIP_ALPHA_PATH, position, angle, UsesPower),
+            "spawn_ship_alpha" => spawn_prefab(commands, asset_server, worlds, id, SHIP_ALPHA_PATH, position, angle, ShipAlpha),
             "spawn_cargo_module" => {
                 spawn_prefab(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, CargoModule)
             }
             "spawn_drill_station" => {
                 // In front of the asteroid it is on
                 let in_front = Transform::from_xyz(0., 0., 1.1);
-                spawn_prefab(commands, asset_server, worlds, id, DRILL_STATION_PATH, position, angle, UsesPower)
+                spawn_prefab(commands, asset_server, worlds, id, DRILL_STATION_PATH, position, angle, (UsesPower, DrillStation::default()))
                     .inspect(|station| { commands.entity(*station).insert(in_front); })
             }
             name => {

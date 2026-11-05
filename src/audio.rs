@@ -1,39 +1,48 @@
 //! Music and sound effects. The music plays for the first INTRO_SECONDS and then fades out. After that there is
 //! always an ambience loop, the hum of a module while the main view shows an inside, and the void of deep space
-//! while it shows deep space. The sound effects play when an astronaut goes through a hatch, opens a screen at a
+//! while it shows deep space. While an enemy ship is hostile, combat music plays instead, and fades back once it is
+//! gone. The sound effects play when an astronaut goes through a hatch, opens a screen at a
 //! panel, takes equipment from a cargo spot, hits something, or is stunned, and when an enemy ship turns hostile
-//! or shoots, and when an astronaut fires the auto rifle.
+//! or shoots, when an astronaut fires the auto rifle, and when a bullet hits an enemy ship.
 //! Everything here listens to what other systems have done: MainView, InWorld, TerminalScreen, the hit log,
-//! Stunned, PickedUp, Hostile, BurstFired and RifleFired.
+//! Stunned, PickedUp, Hostile, BurstFired, RifleFired and BulletHit.
 
 use std::collections::{HashMap, HashSet};
 
 use bevy::{audio::Volume, prelude::*};
 
 use crate::{
-    bullets::RifleFired,
+    bullets::{BulletHit, RifleFired},
     camera::MainView,
-    enemy::{BurstFired, Hostile},
+    effects::Gain,
+    enemy::{BurstFired, EnemyShip, Hostile},
     inventory::PickedUp,
     physics::{self, InWorld, PhysicsWorlds, WorldId, prefab_mass},
     player::{ASTRONAUT_PATH, Player},
+    power::Powered,
+    spacecraft::{VICTORY_SECONDS, Victory},
     stun::Stunned,
     terminal::TerminalScreen,
 };
 
 const MUSIC_PATH: &str = "music/moebius-2.mp3";
+const COMBAT_MUSIC_PATH: &str = "music/moebius-3.mp3";
+const VICTORY_MUSIC_PATH: &str = "music/moebius-4.mp3";
 const HUM_PATH: &str = "sfx/cockpit-idle-hum-loop.wav";
 const VOID_PATH: &str = "sfx/deep-space-void-tension-loop.wav";
 const AIRLOCK_PATH: &str = "sfx/airlock-cycle-close.wav";
 const IMPACT_PATH: &str = "sfx/impact-station-wall-2.wav";
 const TYPING_PATH: &str = "sfx/keyboard-typing-burst-1.wav";
+const SIGNAL_LOST_PATH: &str = "sfx/signal-lost.wav";
 const STUN_PATH: &str = "sfx/railgun-shot-3.wav";
 const STUN_UNTIL_REVIVED_PATH: &str = "sfx/railgun-shot-2.wav";
 const PICK_UP_PATH: &str = "sfx/railgun-magazine-insert.wav";
+const GAIN_PATH: &str = "sfx/success-chime.wav";
 const HOSTILE_PATH: &str = "sfx/mech-chaingun-spin-down.wav";
 const BURST_PATH: &str = "sfx/mech-autocannon-burst.wav";
 // One of them at random for each shot
-const RIFLE_PATHS: [&str; 2] = ["sfx/blaster-rifle-suppressed-1.wav", "sfx/blaster-rifle-suppressed-2.wav"];
+const RIFLE_PATH: &str = "sfx/blaster-rifle-suppressed-1.wav";
+const ENEMY_HIT_PATH: &str = "sfx/blaster-rifle-suppressed-2.wav";
 
 // The music plays this long from the start, and then fades out over MUSIC_FADE_SECONDS
 const INTRO_SECONDS: f32 = 10.;
@@ -42,6 +51,7 @@ const MUSIC_FADE_SECONDS: f32 = 3.;
 const AMBIENCE_FADE_SECONDS: f32 = 1.5;
 const HUM_VOLUME: f32 = 0.6;
 const VOID_VOLUME: f32 = 0.6;
+const COMBAT_VOLUME: f32 = 1.;
 
 // An astronaut that changes speed by less than this in a hit makes no sound, in m/s. It keeps resting against a
 // wall quiet.
@@ -53,12 +63,26 @@ const IMPACT_COOLDOWN_SECONDS: f32 = 0.25;
 
 /// The music that plays at the start
 #[derive(Component)]
-struct Music;
+struct Music {
+    /// When it starts to fade out, in seconds since the start
+    fade_at: f32,
+}
 
-/// A loop that plays at `volume` while the main view shows the kind of world it is for
+/// When an ambience loop plays
+#[derive(Clone, Copy, PartialEq)]
+enum Mood {
+    /// The main view shows the inside of a module
+    Inside,
+    /// The main view shows deep space, after the music at the start
+    DeepSpace,
+    /// An enemy ship is hostile
+    Combat,
+}
+
+/// A loop that plays at `volume` in its mood
 #[derive(Component)]
 struct Ambience {
-    inside: bool,
+    mood: Mood,
     volume: f32,
     /// How far it has faded in, from 0 to `volume`
     current: f32,
@@ -70,12 +94,15 @@ struct Sounds {
     airlock: Handle<AudioSource>,
     impact: Handle<AudioSource>,
     typing: Handle<AudioSource>,
+    signal_lost: Handle<AudioSource>,
     stun: Handle<AudioSource>,
     stun_until_revived: Handle<AudioSource>,
     pick_up: Handle<AudioSource>,
+    gain: Handle<AudioSource>,
     hostile: Handle<AudioSource>,
     burst: Handle<AudioSource>,
-    rifle: [Handle<AudioSource>; 2],
+    rifle: Handle<AudioSource>,
+    enemy_hit: Handle<AudioSource>,
 }
 
 /// The mass of an astronaut, in kg, to tell how hard a hit was for her
@@ -83,11 +110,16 @@ struct Sounds {
 struct AstronautMass(f32);
 
 fn start_audio(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands.spawn((Music, AudioPlayer::new(asset_server.load(MUSIC_PATH)), PlaybackSettings::DESPAWN));
-    // Both loops play from the start, silent until their turn, so they only ever fade
-    for (path, inside, volume) in [(HUM_PATH, true, HUM_VOLUME), (VOID_PATH, false, VOID_VOLUME)] {
+    commands.spawn((Music { fade_at: INTRO_SECONDS }, AudioPlayer::new(asset_server.load(MUSIC_PATH)), PlaybackSettings::DESPAWN));
+    // The loops play from the start, silent until their turn, so they only ever fade
+    let loops = [
+        (HUM_PATH, Mood::Inside, HUM_VOLUME),
+        (VOID_PATH, Mood::DeepSpace, VOID_VOLUME),
+        (COMBAT_MUSIC_PATH, Mood::Combat, COMBAT_VOLUME),
+    ];
+    for (path, mood, volume) in loops {
         commands.spawn((
-            Ambience { inside, volume, current: 0. },
+            Ambience { mood, volume, current: 0. },
             AudioPlayer::new(asset_server.load(path)),
             PlaybackSettings { volume: Volume::SILENT, ..PlaybackSettings::LOOP },
         ));
@@ -96,12 +128,15 @@ fn start_audio(mut commands: Commands, asset_server: Res<AssetServer>) {
         airlock: asset_server.load(AIRLOCK_PATH),
         impact: asset_server.load(IMPACT_PATH),
         typing: asset_server.load(TYPING_PATH),
+        signal_lost: asset_server.load(SIGNAL_LOST_PATH),
         stun: asset_server.load(STUN_PATH),
         stun_until_revived: asset_server.load(STUN_UNTIL_REVIVED_PATH),
         pick_up: asset_server.load(PICK_UP_PATH),
+        gain: asset_server.load(GAIN_PATH),
         hostile: asset_server.load(HOSTILE_PATH),
         burst: asset_server.load(BURST_PATH),
-        rifle: RIFLE_PATHS.map(|path| asset_server.load(path)),
+        rifle: asset_server.load(RIFLE_PATH),
+        enemy_hit: asset_server.load(ENEMY_HIT_PATH),
     });
     commands.insert_resource(AstronautMass(prefab_mass(ASTRONAUT_PATH)));
 }
@@ -120,10 +155,10 @@ fn fade_music(
     mut commands: Commands,
     time: Res<Time>,
     global: Res<GlobalVolume>,
-    mut music: Query<(Entity, &mut AudioSink), With<Music>>,
+    mut music: Query<(Entity, &Music, &mut AudioSink)>,
 ) {
-    let fade = (time.elapsed_secs() - INTRO_SECONDS) / MUSIC_FADE_SECONDS;
-    for (entity, mut sink) in &mut music {
+    for (entity, music, mut sink) in &mut music {
+        let fade = (time.elapsed_secs() - music.fade_at) / MUSIC_FADE_SECONDS;
         if fade >= 1. {
             commands.entity(entity).despawn();
         } else if fade > 0. {
@@ -132,19 +167,31 @@ fn fade_music(
     }
 }
 
-/// Fades in the loop for the world the main view shows, and fades out the other. Deep space stays silent while the
-/// music plays.
+/// Fades in the loop for the mood, and fades out the others. Deep space stays silent while the music plays. The
+/// combat music starts from its beginning each time a fight starts.
 fn fade_ambience(
     time: Res<Time>,
     global: Res<GlobalVolume>,
     main_view: Res<MainView>,
+    hostile: Query<(), With<Hostile>>,
+    mut was_combat: Local<bool>,
     mut loops: Query<(&mut Ambience, &mut AudioSink)>,
 ) {
-    let inside = main_view.0 != WorldId::DEEP_SPACE;
+    let mood = match main_view.0 {
+        _ if !hostile.is_empty() => Some(Mood::Combat),
+        WorldId::DEEP_SPACE if time.elapsed_secs() < INTRO_SECONDS => None,
+        WorldId::DEEP_SPACE => Some(Mood::DeepSpace),
+        _ => Some(Mood::Inside),
+    };
+    let fight_started = mood == Some(Mood::Combat) && !*was_combat;
+    *was_combat = mood == Some(Mood::Combat);
     let step = time.delta_secs() / AMBIENCE_FADE_SECONDS;
     for (mut ambience, mut sink) in &mut loops {
-        let on = ambience.inside == inside && (inside || time.elapsed_secs() >= INTRO_SECONDS);
-        let target = if on { ambience.volume } else { 0. };
+        if fight_started && ambience.mood == Mood::Combat && ambience.current == 0. {
+            // Not every format can seek, and then it carries on from where it is
+            let _ = sink.try_seek(std::time::Duration::ZERO);
+        }
+        let target = if mood == Some(ambience.mood) { ambience.volume } else { 0. };
         let (current, full) = (ambience.current, ambience.volume);
         ambience.current = if current < target { (current + step * full).min(target) } else { (current - step * full).max(target) };
         sink.set_volume(Volume::Linear(ambience.current) * global.volume);
@@ -158,17 +205,19 @@ fn play_airlock(mut commands: Commands, sounds: Res<Sounds>, players: Query<Ref<
     }
 }
 
-/// Typing, once, when a player's screen opens at a panel
+/// Typing, once, when a player's screen opens at a panel, or a lost signal when its module has no power
 fn play_typing(
     mut commands: Commands,
     sounds: Res<Sounds>,
     // The players whose screen was open last frame
     mut was_open: Local<HashSet<Entity>>,
     screens: Query<(Entity, &TerminalScreen)>,
+    powered: Query<(), With<Powered>>,
 ) {
     for (player, screen) in &screens {
         if screen.open && was_open.insert(player) {
-            play(&mut commands, &sounds.typing, 1.);
+            let sound = if screen.shows_power_off(&powered) { &sounds.signal_lost } else { &sounds.typing };
+            play(&mut commands, sound, 1.);
         } else if !screen.open {
             was_open.remove(&player);
         }
@@ -215,6 +264,36 @@ fn play_pick_up(mut commands: Commands, sounds: Res<Sounds>, mut picked_up: Mess
 }
 
 /// The guns spin when an enemy ship turns hostile
+/// A chime for raw materials gained, once a frame however many there were
+fn play_gain(_: On<Gain>, mut commands: Commands, sounds: Res<Sounds>, time: Res<Time>, mut played_at: Local<Option<f32>>) {
+    let now = time.elapsed_secs();
+    if *played_at != Some(now) {
+        *played_at = Some(now);
+        play(&mut commands, &sounds.gain, 1.);
+    }
+}
+
+/// The victory music, in place of any music that plays, fading out once the victory is no longer shown
+fn play_victory(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    time: Res<Time>,
+    mut victories: MessageReader<Victory>,
+    music: Query<Entity, With<Music>>,
+) {
+    if victories.read().count() == 0 {
+        return;
+    }
+    for entity in &music {
+        commands.entity(entity).despawn();
+    }
+    commands.spawn((
+        Music { fade_at: time.elapsed_secs() + VICTORY_SECONDS },
+        AudioPlayer::new(asset_server.load(VICTORY_MUSIC_PATH)),
+        PlaybackSettings::DESPAWN,
+    ));
+}
+
 fn play_hostile(_: On<Add, Hostile>, mut commands: Commands, sounds: Res<Sounds>) {
     play(&mut commands, &sounds.hostile, 1.);
 }
@@ -229,7 +308,21 @@ fn play_bursts(mut commands: Commands, sounds: Res<Sounds>, mut bursts: MessageR
 /// A shot for each bullet of the auto rifle
 fn play_rifle(mut commands: Commands, sounds: Res<Sounds>, mut fired: MessageReader<RifleFired>) {
     for _ in fired.read() {
-        play(&mut commands, &sounds.rifle[fastrand::usize(..sounds.rifle.len())], 1.);
+        play(&mut commands, &sounds.rifle, 1.);
+    }
+}
+
+/// A hit for each bullet that hits an enemy ship
+fn play_enemy_hits(
+    mut commands: Commands,
+    sounds: Res<Sounds>,
+    mut hits: MessageReader<BulletHit>,
+    enemy_ships: Query<(), With<EnemyShip>>,
+) {
+    for hit in hits.read() {
+        if enemy_ships.contains(hit.target) {
+            play(&mut commands, &sounds.enemy_hit, 1.);
+        }
     }
 }
 
@@ -250,8 +343,9 @@ impl Plugin for AudioPlugin {
         app.add_systems(Startup, start_audio)
             .add_observer(play_stun)
             .add_observer(play_hostile)
+            .add_observer(play_gain)
             // Right after the step, while its hits are there
             .add_systems(FixedUpdate, play_impacts.after(physics::step_physics))
-            .add_systems(Update, (fade_music, fade_ambience, play_airlock, play_typing, play_pick_up, play_bursts, play_rifle));
+            .add_systems(Update, (fade_music, fade_ambience, play_airlock, play_typing, play_pick_up, play_bursts, play_rifle, play_enemy_hits, play_victory));
     }
 }

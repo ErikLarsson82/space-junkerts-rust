@@ -73,3 +73,14 @@ break when hit hard enough.
 //! - Minimap following player: [`crate::camera::minimap_follow_player`] // example if its in pub crate
 //! - Minimap following player: minimap_follow_player in camera.rs // otherwise
 //! 
+
+
+## Rendering engine
+Detta fel:
+2026-11-05T16:21:59.176657Z ERROR bevy_render::error_handler: Caught DeviceLost error: Unknown Unexpected error variant (driver implementation is at fault)
+2026-11-05T16:21:59.176827Z ERROR bevy_render::view::window: Couldn't get swap chain texture: Validation
+2026-11-05T16:21:59.178095Z ERROR bevy_render::error_handler: Quitting the application due to DeviceLost RenderError
+2026-11-05T16:21:59.194094Z  WARN bevy_ecs::world::command_queue: CommandQueue has un-applied commands being dropped. Did you forget to call SystemState::apply?
+
+Kanske pröva icke-Vulcan?
+$env:WGPU_BACKEND="dx12"; cargo run

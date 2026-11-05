@@ -1,24 +1,30 @@
 //! Stunned astronauts. A hard enough impact stuns an astronaut for IMPACT_STUN_SECONDS, and being hit by a running
 //! drill for DRILL_STUN_SECONDS. A stunned astronaut drifts, deaf to its controller, and is drawn knocked out.
 //! In sandbox mode K stuns the last astronaut to join until another astronaut revives it, by interacting with it.
+//! While it is stunned, its player's minimap is covered by cowabunga.
 //! Not here: the drill reports what it hits in tools.rs, the revive is done in interact.rs, and the pose in player.rs.
 
 use bevy::prelude::*;
 
 use crate::{
     ControllerInput, Sandbox,
+    camera::MINIMAP_SIZE,
     inventory::InventoryScreen,
     interact::{self, Action},
     physics::{self, InWorld, InteractableDef, PhysicsWorlds},
-    player::Player,
+    player::{Player, PlayerParts},
     terminal::TerminalScreen,
 };
 
-const IMPACT_STUN_SECONDS: f32 = 10.;
-pub(crate) const DRILL_STUN_SECONDS: f32 = 20.;
+const IMPACT_STUN_SECONDS: f32 = 6.;
+pub(crate) const DRILL_STUN_SECONDS: f32 = 12.;
 // An astronaut whose speed changes by this much in one hit is stunned, in m/s. One alone tops out at 8 m/s, see
 // PLAYER_THRUST.
 const IMPACT_STUN_SPEED: f32 = 4.;
+// Covers the minimap of a stunned astronaut's player. The art is a little taller than the minimap, so the bottom of
+// it is cropped off to give it the same shape, keeping the eyes.
+const COWABUNGA_ART: &str = "4x/cowabunga.png";
+const COWABUNGA_WIDTH: f32 = 1364.;
 // How close another astronaut's crosshair has to be to revive one, in meters. About the size of the astronaut.
 const REVIVE_RADIUS: f32 = 0.25;
 
@@ -37,6 +43,10 @@ impl Stunned {
         self.seconds_left.is_none()
     }
 }
+
+/// The cowabunga on the minimap of a stunned astronaut's player
+#[derive(Component)]
+struct Cowabunga(Entity);
 
 /// Stuns an astronaut. A longer stun it already has stays. Ignored for anything that isn't an astronaut.
 #[derive(Message)]
@@ -125,6 +135,32 @@ pub(crate) fn wake(commands: &mut Commands, astronaut: Entity, stunned: &Stunned
     commands.entity(astronaut).remove::<Stunned>();
 }
 
+/// Covers the minimap of the player once its astronaut is stunned. A longer stun replacing a shorter one keeps it.
+fn cover_minimap(add: On<Add, Stunned>, mut commands: Commands, asset_server: Res<AssetServer>, parts: Query<&PlayerParts>) {
+    let Ok(parts) = parts.get(add.entity) else {
+        return;
+    };
+    let size = MINIMAP_SIZE.as_vec2();
+    let height = COWABUNGA_WIDTH * size.y / size.x;
+    let cover = commands.spawn((
+        ImageNode { rect: Some(Rect::new(0., 0., COWABUNGA_WIDTH, height)), ..ImageNode::new(asset_server.load(COWABUNGA_ART)) },
+        Node { width: Val::Percent(100.), height: Val::Percent(100.), ..default() },
+        // Ui for this camera is laid out in its viewport, and drawn on top of what the camera shows. In front of the
+        // rest of the minimap's ui too.
+        UiTargetCamera(parts.minimap),
+        GlobalZIndex(10),
+    )).id();
+    commands.entity(add.entity).insert(Cowabunga(cover));
+}
+
+fn uncover_minimap(remove: On<Remove, Stunned>, mut commands: Commands, covers: Query<&Cowabunga>) {
+    if let Ok(cover) = covers.get(remove.entity) {
+        commands.entity(cover.0).despawn();
+        // The astronaut may be on its way out, as this also runs when it is despawned
+        commands.entity(remove.entity).try_remove::<Cowabunga>();
+    }
+}
+
 /// A stunned astronaut's controller does nothing, apart from zooming the views
 fn ignore_controllers(mut players: Query<&mut ControllerInput, With<Stunned>>) {
     for mut controller_input in &mut players {
@@ -138,6 +174,8 @@ pub(crate) struct StunPlugin;
 impl Plugin for StunPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Stun>()
+            .add_observer(cover_minimap)
+            .add_observer(uncover_minimap)
             // Right after the step, while its hits are there
             .add_systems(FixedUpdate, stun_on_impact.after(physics::step_physics))
             // Right after the controllers are read, so nothing in Update sees what a stunned astronaut pressed

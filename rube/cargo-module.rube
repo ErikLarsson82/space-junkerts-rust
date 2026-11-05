@@ -43,16 +43,16 @@
     
     {
       "class" : "fixture",
-      "displayName" : "power_indicator",
-      "name" : "power_indicator",
-      "type" : "bool"
+      "displayName" : "portal_to",
+      "name" : "portal_to",
+      "type" : "string"
     },
     
     {
       "class" : "fixture",
-      "displayName" : "portal_to",
-      "name" : "portal_to",
-      "type" : "string"
+      "displayName" : "power_indicator",
+      "name" : "power_indicator",
+      "type" : "bool"
     }
   ],
   "metaworld" : 
@@ -91,7 +91,7 @@
             "density" : 4,
             "friction" : 0.2,
             "id" : 1,
-            "name" : "cargo-module-fixture",
+            "name" : "cargo_module_fixture",
             "shapes" : 
             [
               

@@ -9,6 +9,7 @@ use bevy::prelude::*;
 
 use crate::{
     ControllerInput,
+    particles::exhaust,
     physics::{self, InWorld, PhysicsWorlds, to_b2},
     power::Powered,
     terminal::TerminalScreen,
@@ -22,6 +23,7 @@ const SHIP_TURN_ACCELERATION: f32 = 0.8;
 /// Pushes every piloted ship the way its pilot steers. Only the ship module's own body has the engines, so what is
 /// welded or tethered to it is dragged along and makes it slower.
 fn fly_ships(
+    mut commands: Commands,
     worlds: NonSend<PhysicsWorlds>,
     pilots: Query<(&TerminalScreen, &ControllerInput)>,
     // A ship without power doesn't fly, and its terminal says so
@@ -31,13 +33,19 @@ fn fly_ships(
         let Some(ship) = screen.piloted() else {
             continue;
         };
-        let Some(body) = ships.get(ship).ok().and_then(|in_world| worlds.get(in_world.0).bodies.get(&ship)) else {
+        let Ok(in_world) = ships.get(ship) else {
+            continue;
+        };
+        let Some(body) = worlds.get(in_world.0).bodies.get(&ship) else {
             continue;
         };
         let mut body = body.borrow_mut();
 
         let force = controller_input.ship_movement * body.get_mass() * SHIP_THRUST;
         body.apply_force_to_center(to_b2(force), true);
+        if let Some(direction) = force.try_normalize() {
+            commands.trigger(exhaust(in_world.0, &body, direction));
+        }
 
         let torque = controller_input.ship_turn * body.get_inertia() * SHIP_TURN_ACCELERATION;
         body.apply_torque(torque, true);

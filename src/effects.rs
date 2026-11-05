@@ -1,7 +1,8 @@
 //! Animations that play once and are gone. A twinkle where a claw took something in, a puff of smoke on a chunk of
 //! metal or ice that was just broken out of an asteroid-a, following it as it flies, and speed lines where an
-//! astronaut dashed off.
-//! Others ask for them with commands.trigger(Twinkle { .. }), Smoke { .. } or DashLines { .. }.
+//! astronaut dashed off. And a "+1" that floats up and fades where raw materials were gained.
+//! Others ask for them with commands.trigger(Twinkle { .. }), Smoke { .. }, DashLines { .. } or Gain { .. }.
+//! Not here: the chime of a gain is played in audio.rs.
 
 use bevy::prelude::*;
 
@@ -14,10 +15,16 @@ const SMOKE_ART: &str = "4x/smoke_animation.png";
 const SMOKE_FRAME: UVec2 = UVec2::new(24, 36);
 const SMOKE_FRAMES: u32 = 7;
 const DASH_ART: &str = "4x/dash-animation.png";
-const DASH_FRAME: UVec2 = UVec2::new(80, 80);
+const DASH_FRAME: UVec2 = UVec2::new(68, 48);
 const DASH_FRAMES: u32 = 5;
 // How long each frame is shown
 const FRAME_SECONDS: f32 = 0.08;
+// The "+1" of a gain, in pixels of the 4x art
+const GAIN_SIZE: f32 = 20.;
+const GAIN_COLOR: Color = Color::WHITE;
+// How long it floats up, in seconds, and how far, in pixels of the 4x art
+const GAIN_SECONDS: f32 = 0.5;
+const GAIN_RISE: f32 = 40.;
 
 /// Twinkles where something was taken in, in meters in the world `world`
 #[derive(Event)]
@@ -39,6 +46,21 @@ pub(crate) struct DashLines {
     pub(crate) world: WorldId,
     pub(crate) position: Vec2,
     pub(crate) direction: Vec2,
+}
+
+/// `amount` raw materials were gained, at `position` in meters in the world `world`
+#[derive(Event)]
+pub(crate) struct Gain {
+    pub(crate) world: WorldId,
+    pub(crate) position: Vec2,
+    pub(crate) amount: u32,
+}
+
+/// The text of a gain, floating up from `start` for GAIN_SECONDS, and despawned after
+#[derive(Component)]
+struct Rise {
+    start: Vec3,
+    seconds: f32,
 }
 
 /// An animation that plays through its sheet once, and is despawned after its last frame
@@ -111,6 +133,33 @@ fn spawn_dash_lines(dash: On<DashLines>, mut commands: Commands, sprites: Res<Ef
     ));
 }
 
+fn spawn_gain(gain: On<Gain>, mut commands: Commands) {
+    // In front of the bodies and the other effects
+    let start = meters_to_world(gain.world, gain.position).extend(1.6);
+    commands.spawn((
+        Text2d::new(format!("+{}", gain.amount)),
+        TextFont { font_size: FontSize::Px(GAIN_SIZE), ..default() },
+        TextColor(GAIN_COLOR),
+        Transform::from_translation(start),
+        Rise { start, seconds: 0. },
+        gain.world.render_layers(),
+    ));
+}
+
+/// Rises fast at first and slows down, fading out towards the end
+fn rise(mut commands: Commands, time: Res<Time>, mut texts: Query<(Entity, &mut Rise, &mut Transform, &mut TextColor)>) {
+    for (entity, mut rise, mut transform, mut color) in &mut texts {
+        rise.seconds += time.delta_secs();
+        let t = rise.seconds / GAIN_SECONDS;
+        if t >= 1. {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        transform.translation = rise.start + Vec3::Y * GAIN_RISE * (1. - (1. - t) * (1. - t));
+        color.0.set_alpha(1. - t * t);
+    }
+}
+
 fn animate_play_once(mut commands: Commands, time: Res<Time>, mut animations: Query<(Entity, &mut PlayOnce, &mut Sprite)>) {
     for (entity, mut animation, mut sprite) in &mut animations {
         animation.timer.tick(time.delta());
@@ -136,6 +185,7 @@ impl Plugin for EffectsPlugin {
             .add_observer(spawn_twinkle)
             .add_observer(spawn_smoke)
             .add_observer(spawn_dash_lines)
-            .add_systems(Update, animate_play_once);
+            .add_observer(spawn_gain)
+            .add_systems(Update, (animate_play_once, rise));
     }
 }

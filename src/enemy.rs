@@ -1,7 +1,8 @@
 //! Enemy ships. A fake distress call sent from a terminal lures one into deep space. It is docile at first: it drifts
 //! about slowly and looks around. Once it sees an astronaut in a cone in front of it, it turns hostile for good. It
 //! hunts the closest astronaut, and shoots bursts of BURST_BULLETS at it, from one gun and then the next. Shooting a
-//! docile one makes it hostile too. After HITS_TO_WRECK bullets it is a wreck: a derelict cargo module.
+//! docile one makes it hostile too. After HITS_TO_WRECK bullets it is a wreck: a derelict cargo module, with
+//! WRECK_ELECTRONIC_CIRCUITS in its cargo spot.
 //! Not here: the terminal entry is in terminal.rs, the bullets are in bullets.rs, and the sounds are in audio.rs.
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -12,6 +13,9 @@ use box2d_rs::b2_body::B2body;
 use crate::{
     bullets::{BulletHit, spawn_bullet},
     derelict::Derelict,
+    interact::Interactable,
+    inventory::CargoInventory,
+    particles::{Burst, WRECKAGE, exhaust},
     physics::{
         self, CARGO_MODULE_PATH, CargoModule, InWorld, PhysicsWorlds, UserData, WorldId, spawn_prefab, to_b2, to_vec2,
         turret_nozzles,
@@ -26,6 +30,8 @@ const HOSTILE_ART: &str = "4x/enemy-ship-alpha-hostile.png";
 
 // This many bullets wreck it
 const HITS_TO_WRECK: u32 = 12;
+// What is left in the cargo spot of a wreck
+const WRECK_ELECTRONIC_CIRCUITS: usize = 2;
 
 // A new enemy ship arrives this far inside the edge of deep space, and at least ARRIVAL_DISTANCE from every astronaut
 // in it if it finds such a place in ARRIVAL_TRIES, in meters
@@ -75,7 +81,7 @@ pub(crate) struct BurstFired;
 
 /// A ship that turns hostile once it sees an astronaut
 #[derive(Component, Default)]
-struct EnemyShip {
+pub(crate) struct EnemyShip {
     /// Where it is turning to look while docile, in radians
     heading: f32,
     /// Until it looks somewhere new
@@ -98,6 +104,10 @@ pub(crate) struct Hostile {
     /// Until the next burst can start
     cooldown_seconds: f32,
 }
+
+/// A wreck whose cargo spot isn't stocked yet. Its cargo spot is spawned with it, so it is there from the next frame.
+#[derive(Component)]
+struct Wreck;
 
 #[derive(Resource)]
 struct EnemyAssets {
@@ -199,6 +209,7 @@ fn fly_enemy_ships(
             turn_towards(&mut body, enemy.heading, DOCILE_TURN_SPEED, delta);
             if enemy.drifting {
                 body.apply_force_to_center(to_b2(forward * mass * DOCILE_THRUST), true);
+                commands.trigger(exhaust(in_world.0, &body, forward));
             }
             let sees = |offset: &Vec2| offset.length() < SIGHT_RANGE && forward.angle_to(*offset).abs() < SIGHT_HALF_ANGLE;
             if astronauts.iter().any(|(offset, _)| sees(offset)) {
@@ -218,6 +229,7 @@ fn fly_enemy_ships(
             turn_towards(&mut body, facing(offset), HUNT_TURN_SPEED, delta);
             if offset.length() > HUNT_DISTANCE {
                 body.apply_force_to_center(to_b2(offset.normalize() * mass * HUNT_THRUST), true);
+                commands.trigger(exhaust(in_world.0, &body, offset.normalize()));
             }
             let in_sights = offset.length() < FIRE_RANGE && forward.angle_to(offset).abs() < FIRE_HALF_ANGLE;
             if in_sights && hostile.burst_left == 0 && hostile.cooldown_seconds <= 0. && !assets.nozzles.is_empty() {
@@ -277,11 +289,33 @@ fn damage_enemy_ships(
         };
         worlds.get_mut(id).remove(ship);
         commands.entity(ship).despawn();
+        let (position, velocity) = (to_vec2(position), to_vec2(velocity));
+        commands.trigger(Burst { world: id, position, velocity, direction: Vec2::X, style: WRECKAGE });
+        let (position, velocity) = (to_b2(position), to_b2(velocity));
         let wreck = spawn_prefab(&mut commands, &asset_server, &mut worlds, id, CARGO_MODULE_PATH, position, angle, CargoModule);
         if let Some(wreck) = wreck {
-            commands.entity(wreck).insert(Derelict);
+            commands.entity(wreck).insert((Derelict, Wreck));
             worlds.get(id).bodies[&wreck].borrow_mut().set_linear_velocity(velocity);
         }
+    }
+}
+
+/// Leaves WRECK_ELECTRONIC_CIRCUITS in the cargo spot inside each new wreck
+fn stock_wrecks(
+    mut commands: Commands,
+    wrecks: Query<(Entity, &Children), With<Wreck>>,
+    portals: Query<&Interactable>,
+    mut cargos: Query<(&InWorld, &mut CargoInventory)>,
+) {
+    for (wreck, children) in &wrecks {
+        let inside: Vec<WorldId> = children.iter().filter_map(|child| portals.get(child).ok()?.leads_to()).collect();
+        let Some((_, mut cargo)) = cargos.iter_mut().find(|(in_world, _)| inside.contains(&in_world.0)) else {
+            continue;
+        };
+        for _ in 0..WRECK_ELECTRONIC_CIRCUITS {
+            cargo.put_electronic_circuit();
+        }
+        commands.entity(wreck).remove::<Wreck>();
     }
 }
 
@@ -307,6 +341,7 @@ impl Plugin for EnemyPlugin {
                 // Before the sync, so a new ship or wreck is drawn where its body is from its first frame. The art is
                 // set right after, so it is never drawn hostile before it is.
                 (answer_distress_calls, damage_enemy_ships, show_enemy_art).chain().before(physics::sync_bodies),
+                stock_wrecks,
             ));
     }
 }

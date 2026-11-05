@@ -9,15 +9,18 @@ mod construction;
 mod crafting;
 mod dash;
 mod derelict;
+mod drill_station;
 mod effects;
 mod enemy;
 mod interact;
 mod inventory;
+mod particles;
 mod physics;
 mod pilot;
 mod player;
 mod power;
 mod smash;
+mod spacecraft;
 mod storage;
 mod stun;
 mod terminal;
@@ -141,6 +144,9 @@ fn main() {
                 effects::EffectsPlugin,
                 backdrop::BackdropPlugin,
                 dash::DashPlugin,
+                drill_station::DrillStationPlugin,
+                spacecraft::SpacecraftPlugin,
+                particles::ParticlesPlugin,
             )
         )
         .add_systems(Startup, spawn_hud)

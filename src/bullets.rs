@@ -10,6 +10,8 @@ use bevy::prelude::*;
 
 use crate::{
     ControllerInput,
+    enemy::EnemyShip,
+    particles::{BULLET_GLANCE, BULLET_HIT, Burst},
     physics::{self, InWorld, PhysicsWorlds, WorldId, meters_to_world, prefab_mass, to_b2, to_vec2},
     player::{ASTRONAUT_PATH, Equipment, Player},
     stun::Stun,
@@ -93,6 +95,7 @@ fn fly_bullets(
     assets: Res<BulletAssets>,
     mut bullets: Query<(Entity, &mut Bullet, &mut Transform)>,
     players: Query<(), With<Player>>,
+    enemy_ships: Query<(), With<EnemyShip>>,
     mut stuns: MessageWriter<Stun>,
     mut hits: MessageWriter<BulletHit>,
 ) {
@@ -101,12 +104,22 @@ fn fly_bullets(
         let to = bullet.position + bullet.velocity * time.delta_secs();
         let world = worlds.get(bullet.world);
         if let Some((body, point)) = world.ray_cast(bullet.shooter, to_b2(bullet.position), to_b2(to)) {
-            if let Some(target) = body.borrow().get_user_data().and_then(|data| data.entity) {
+            let target = body.borrow().get_user_data().and_then(|data| data.entity);
+            if let Some(target) = target {
                 if players.contains(target) {
                     stuns.write(Stun { astronaut: target, seconds: Some(BULLET_STUN_SECONDS) });
                 }
                 hits.write(BulletHit { target });
             }
+            // A spray back the way it came, a big one when it stunned or damaged what it hit
+            let impact = target.is_some_and(|target| players.contains(target) || enemy_ships.contains(target));
+            commands.trigger(Burst {
+                world: bullet.world,
+                position: to_vec2(point),
+                velocity: to_vec2(body.borrow().get_linear_velocity_from_world_point(point)),
+                direction: -bullet.velocity,
+                style: if impact { BULLET_HIT } else { BULLET_GLANCE },
+            });
             let impulse = bullet.velocity.normalize_or_zero() * assets.impulse;
             body.borrow_mut().apply_linear_impulse(to_b2(impulse), point, true);
             commands.entity(entity).despawn();
