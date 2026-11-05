@@ -58,6 +58,10 @@ impl CargoInventory {
     }
 }
 
+/// A player took equipment from a cargo spot into its hands
+#[derive(Message)]
+pub(crate) struct PickedUp;
+
 /// A player's view of the inventory of a cargo spot, over its minimap.
 /// While it is open the controller works it instead of the player.
 #[derive(Component, Default)]
@@ -76,6 +80,10 @@ impl InventoryScreen {
 
     pub(crate) fn is_open(&self) -> bool {
         self.cargo.is_some()
+    }
+
+    pub(crate) fn close(&mut self) {
+        *self = Self::default();
     }
 }
 
@@ -300,6 +308,7 @@ fn add_inventory_uis(
 fn use_inventories(
     mut players: Query<(&ControllerInput, &mut InventoryScreen, &mut Player, &mut RawStorage)>,
     mut cargos: Query<&mut CargoInventory>,
+    mut picked_up: MessageWriter<PickedUp>,
 ) {
     for (controller_input, mut screen, mut player, mut carried) in &mut players {
         let Some(cargo) = screen.cargo else {
@@ -334,9 +343,11 @@ fn use_inventories(
                     if player.pick_up(equipment) {
                         *slot = None;
                         screen.cargo = None;
+                        picked_up.write(PickedUp);
                     } else if let Some(put_down) = player.swap(equipment) {
                         *slot = Some(Item::Equipment(put_down));
                         screen.cargo = None;
+                        picked_up.write(PickedUp);
                     }
                 }
                 // Putting down keeps the panel open
@@ -409,7 +420,8 @@ pub struct InventoryPlugin;
 
 impl Plugin for InventoryPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, load_item_sprites)
+        app.add_message::<PickedUp>()
+            .add_systems(Startup, load_item_sprites)
             .add_systems(PostStartup, stock_starting_cargo)
             .add_systems(Update, (
                 add_inventory_uis,

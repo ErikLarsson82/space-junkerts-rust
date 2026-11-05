@@ -1,2 +1,4 @@
 /target
 */*.rube-backups
+/assets/sfx/**
+/assets/music/**

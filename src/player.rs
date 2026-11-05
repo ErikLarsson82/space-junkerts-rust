@@ -10,6 +10,7 @@ use crate::{
     inventory::InventoryScreen,
     crafting::Upgrades,
     storage::{ASTRONAUT_CAPACITY, RawStorage},
+    stun::Stunned,
     tools::{DrillProgress, ToolEffects},
 };
 
@@ -165,9 +166,11 @@ enum Pose {
     Claw,
     /// Shown by turns with Claw while the claw is in use, see animate_players
     Clawing,
+    /// Knocked out, see stun.rs. Drawn at the size of its own art.
+    Stunned,
 }
 
-const POSES: usize = 13;
+const POSES: usize = 14;
 
 /// The image of each pose, in the order of Pose
 const POSE_FILES: [&str; POSES] = [
@@ -184,6 +187,7 @@ const POSE_FILES: [&str; POSES] = [
     "4x/astronaut-tether.png",
     "4x/astronaut-claw.png",
     "4x/astronaut-claw-clawing.png",
+    "4x/astronaut-stunned.png",
 ];
 
 const fn rgb(hex: u32) -> [u8; 3] {
@@ -217,6 +221,8 @@ struct PlayerSprites {
     players: [[Handle<Image>; POSES]; MAX_PLAYERS],
     drill_active: SpriteSheet,
     emp_active: SpriteSheet,
+    /// The size every pose but Stunned is drawn at, which is the size of the astronaut in its RUBE file
+    size: Option<Vec2>,
 }
 
 fn load_player_sprites(
@@ -234,6 +240,7 @@ fn load_player_sprites(
         players: std::array::from_fn(|_| std::array::from_fn(|_| images.reserve_handle())),
         drill_active: sheet(UVec2::new(52, 52), 9),
         emp_active: sheet(UVec2::new(32, 44), 3),
+        size: physics::prefab_sprite(&asset_server, ASTRONAUT_PATH).and_then(|sprite| sprite.custom_size),
     });
 }
 
@@ -399,8 +406,12 @@ fn switch_equipment(mut players: Query<(&mut Player, &ControllerInput)>, sandbox
 }
 
 /// Shows what is in each player's hands, animated while it is in use
-fn animate_players(time: Res<Time>, sprites: Res<PlayerSprites>, mut players: Query<(&mut Player, &mut Sprite)>) {
-    for (mut player, mut sprite) in &mut players {
+fn animate_players(
+    time: Res<Time>,
+    sprites: Res<PlayerSprites>,
+    mut players: Query<(&mut Player, &mut Sprite, Has<Stunned>)>,
+) {
+    for (mut player, mut sprite, stunned) in &mut players {
         // Steps the animation, if one is playing
         if let Some(atlas) = &mut sprite.texture_atlas {
             player.frame_seconds += time.delta_secs();
@@ -425,8 +436,10 @@ fn animate_players(time: Res<Time>, sprites: Res<PlayerSprites>, mut players: Qu
 
         // True when the player is spawned and whenever it was changed, also by the lines above.
         // The frame time above changes it every frame while animating, so the sprite is only swapped when it differs.
-        if player.is_changed() || clawing {
+        // A stun doesn't change the player, so it is checked every frame too.
+        if player.is_changed() || clawing || stunned || sprite.custom_size != sprites.size {
             let pose = match (player.in_hands, player.active) {
+                _ if stunned => Pose::Stunned,
                 (None, false) => Pose::Idle,
                 (None, true) => Pose::Grabbing,
                 (Some(Equipment::Battery), _) if player.power == 0 => Pose::BatteryEmpty,
@@ -450,6 +463,7 @@ fn animate_players(time: Res<Time>, sprites: Res<PlayerSprites>, mut players: Qu
             if sprite.image != *image {
                 sprite.image = image.clone();
                 sprite.texture_atlas = sheet.map(|sheet| TextureAtlas { layout: sheet.layout.clone(), index: 0 });
+                sprite.custom_size = if stunned { None } else { sprites.size };
                 player.frame_seconds = 0.;
             }
         }

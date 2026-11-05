@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-bevy = { version = "0.19", default-features = false, features = ["2d", "ui"] }
+bevy = { version = "0.19", default-features = false, features = ["2d", "ui", "audio", "mp3", "wav"] }
 log = "0.4.34"
 serde_json = "1.0"
 box2d-rs = "0.0.4"

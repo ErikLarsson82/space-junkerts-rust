@@ -15,6 +15,7 @@ use crate::{
     crafting::{Upgrade, Upgrades},
     player::{Equipment, Player},
     storage::RawStorage,
+    stun::{DRILL_STUN_SECONDS, Stun},
 };
 
 // The points below are relative to the player's body, which faces right, in meters
@@ -289,7 +290,7 @@ fn use_claws(
 
 /// Runs before each step, so the push of the drill is applied once per step.
 /// Drilling the big asteroid breaks off an asteroid-a every now and then, drilling an asteroid-a breaks it up, and
-/// drilling a weld breaks it.
+/// drilling a weld breaks it. Drilling an astronaut stuns it.
 #[allow(clippy::too_many_arguments)]
 fn drill(
     mut commands: Commands,
@@ -299,6 +300,7 @@ fn drill(
     mut players: Query<(Entity, &Player, &InWorld, &mut ToolEffects, &mut DrillProgress, &Upgrades)>,
     asteroids: Query<(), With<Asteroid>>,
     mut asteroid_as: Query<&mut DrillHits, With<AsteroidA>>,
+    mut stuns: MessageWriter<Stun>,
 ) {
     // A running drill breaks the welds it reaches
     for (entity, player, in_world, ..) in &players {
@@ -332,6 +334,10 @@ fn drill(
         let drill_time = DRILL_TIME_PER_UPGRADE.powi(upgrades.level(Upgrade::Drill) as i32);
         effects.drill_hit = None;
         let drilled = drill_once(&worlds, entity, player, in_world.0, &mut effects);
+        // Whatever it is on, as it is only an astronaut that the stun works on
+        if let Some(astronaut) = drilled.as_ref().and_then(|(target, ..)| target.borrow().get_user_data()?.entity) {
+            stuns.write(Stun { astronaut, seconds: Some(DRILL_STUN_SECONDS) });
+        }
         let target_entity = drilled.as_ref().and_then(|(target, ..)| {
             let entity = target.borrow().get_user_data()?.entity?;
             (asteroids.contains(entity) || asteroid_as.contains(entity)).then_some(entity)

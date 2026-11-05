@@ -11,6 +11,7 @@ use crate::{
     player::{ASTRONAUT_PATH, Equipment, Player, PlayerParts},
     inventory::{CargoInventory, InventoryScreen},
     power::Powered,
+    stun::{self, Stunned},
     terminal::TerminalScreen,
 };
 
@@ -45,6 +46,8 @@ pub(crate) enum Action {
     Terminal,
     /// Empties what the player carries into the construction site it is on, see construction.rs
     Deposit,
+    /// Wakes the stunned astronaut it is on, see stun.rs
+    Revive,
 }
 
 /// A player interacted with the deposit of a construction site
@@ -65,8 +68,8 @@ impl Action {
             Action::Cargo => Some("4x/cargo-interior.png"),
             Action::Battery(_) => Some("4x/battery-interior.png"),
             Action::Terminal => Some("4x/terminal.png"),
-            // The construction site is the art
-            Action::Deposit => None,
+            // The construction site is the art, and the astronaut
+            Action::Deposit | Action::Revive => None,
         }
     }
 
@@ -101,16 +104,19 @@ struct HelpTextSprites {
     battery: Handle<Image>,
     terminal: Handle<Image>,
     deposit: Handle<Image>,
+    revive: Handle<Image>,
 }
 
 impl HelpTextSprites {
-    fn of(&self, action: Action) -> &Handle<Image> {
+    /// None for an action that has no help text art yet
+    fn of(&self, action: Action) -> Option<&Handle<Image>> {
         match action {
-            Action::Portal(_) => &self.enter,
-            Action::Cargo => &self.cargo,
-            Action::Battery(_) => &self.battery,
-            Action::Terminal => &self.terminal,
-            Action::Deposit => &self.deposit,
+            Action::Portal(_) => Some(&self.enter),
+            Action::Cargo => Some(&self.cargo),
+            Action::Battery(_) => Some(&self.battery),
+            Action::Terminal => Some(&self.terminal),
+            Action::Deposit => Some(&self.deposit),
+            Action::Revive => Some(&self.revive),
         }
     }
 }
@@ -173,6 +179,7 @@ fn load_help_texts(mut commands: Commands, asset_server: Res<AssetServer>) {
         battery: asset_server.load("4x/help-text/help-text-battery.png"),
         terminal: asset_server.load("4x/help-text/help-text-terminal.png"),
         deposit: asset_server.load("4x/help-text/help-text-deposit.png"),
+        revive: asset_server.load("4x/help-text/help-text-revive.png"),
     });
 }
 
@@ -293,13 +300,13 @@ fn scan_interactables(
         let Ok((mut transform, mut visibility, mut layers, mut sprite)) = help_texts.get_mut(parts.help_text) else {
             continue;
         };
-        visibility.set_if_neq(shown(focused.is_some()));
-        if let Some((_, interactable, _, interactable_transform)) = focused {
+        let image = focused.and_then(|(_, interactable, ..)| help_text_sprites.of(interactable.action));
+        visibility.set_if_neq(shown(image.is_some()));
+        if let (Some((_, interactable, _, interactable_transform)), Some(image)) = (focused, image) {
             let radius = interactable.radius * PIXELS_PER_METER;
             let above = interactable_transform.translation().truncate() + Vec2::Y * (radius + HELP_TEXT_GAP * PIXELS_PER_METER);
             transform.translation = above.extend(transform.translation.z);
             layers.set_if_neq(in_world.0.render_layers());
-            let image = help_text_sprites.of(interactable.action);
             if sprite.image != *image {
                 sprite.image = image.clone();
             }
@@ -357,6 +364,7 @@ pub(crate) fn interact(
     interactables: Query<(&Interactable, &InWorld, &GlobalTransform, Option<&ChildOf>), Without<Player>>,
     mut deposits: MessageWriter<DepositRequested>,
     powered: Query<(), With<Powered>>,
+    stunned: Query<&Stunned>,
 ) {
     for (entity, player, controller_input, mut focus, mut in_world, mut terminal, mut inventory) in &mut players {
         // While welding, Right bumper turns the weld piece instead, see welder.rs
@@ -420,6 +428,14 @@ pub(crate) fn interact(
                 // A deposit is a child of its construction site
                 if let Some((.., Some(parent))) = interactables.get(target).ok() {
                     deposits.write(DepositRequested { player: entity, site: parent.parent() });
+                }
+            }
+            Action::Revive => {
+                // A child of the stunned astronaut
+                if let Some((.., Some(parent))) = interactables.get(target).ok()
+                    && let Ok(stunned) = stunned.get(parent.parent())
+                {
+                    stun::wake(&mut commands, parent.parent(), stunned);
                 }
             }
         }

@@ -54,7 +54,7 @@ break when hit hard enough.
 - Bigger tiers give more output. A rare core with circuits only comes out on a shatter.
 - Machines: pistons (prismatic joint with motor), levers and pivots (revolute joint with motor), heavy hammers,
   and engines that ram. box2d-rs has these joints; only weld and distance are used so far.
-- Circuits make a machine automatic: timers, sensors, loops. Without one it is worked by hand.
+- Circuites make a machine automatic: timers, sensors, loops. Without one it is worked by hand.
 - Progression: kick, then tether-throw, then piston hammer, then engine ram, then fully automated machine.
 - Welds should break above a threshold too, so a badly built machine shakes itself apart.
 - Risks: SPACE_DRAG 0.5 kills built-up speed (lower it, or only drag in some areas); joint chains get unstable

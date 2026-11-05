@@ -1,5 +1,6 @@
 use bevy::{camera::visibility::RenderLayers, input::InputSystems, prelude::*, sprite::Anchor, window::{PrimaryWindow, WindowMode, WindowResized, WindowResolution}};
 
+mod audio;
 mod camera;
 mod claw;
 mod construction;
@@ -13,6 +14,7 @@ mod player;
 mod power;
 mod smash;
 mod storage;
+mod stun;
 mod terminal;
 mod tools;
 mod welder;
@@ -108,6 +110,13 @@ fn main() {
                 welder::WelderPlugin,
                 smash::SmashPlugin,
                 pilot::PilotPlugin,
+            ),
+        )
+        // Bevy takes at most 15 plugins at a time
+        .add_plugins(
+            (
+                audio::AudioPlugin,
+                stun::StunPlugin,
             )
         )
         .add_systems(Startup, spawn_hud)
