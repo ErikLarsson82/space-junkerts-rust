@@ -158,7 +158,7 @@ fn item_name(item: Item) -> &'static str {
 pub(crate) fn equipment_name(equipment: Equipment) -> &'static str {
     match equipment {
         Equipment::Drill => "Handheld drill",
-        Equipment::Schematic => "Cargo module schematic",
+        Equipment::Schematic => "Wide frame module schematic",
         Equipment::Emp => "EMP",
         Equipment::Battery => "Battery",
         Equipment::Welder => "Welder",

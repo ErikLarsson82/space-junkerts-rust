@@ -13,7 +13,7 @@ use box2d_rs::{
 };
 use serde_json::Value;
 
-use crate::{interact::Action, ship_modules::Side};
+use crate::{interact::Action, ship_modules::PortName};
 
 use super::{
     debug::{DebugDrawBuffer, attach_debug_draw},
@@ -126,7 +126,7 @@ pub(crate) struct Prefab {
     /// The art to draw the body with while it is derelict, if it has some
     pub(crate) derelict_image: Option<RubeImage>,
     /// Its docking ports, by the side they are on, relative to the body. Each has a sensor on the body.
-    pub(crate) extension_ports: Vec<(Side, B2vec2)>,
+    pub(crate) extension_ports: Vec<(PortName, B2vec2)>,
 }
 
 /// A joint that keeps an entity's body holding on to another body
@@ -427,9 +427,21 @@ impl PhysicsWorld {
 
     /// The entities tied to `entity` by tethers or docks, directly or through others in between. Not `entity` itself.
     pub(crate) fn tethered(&self, entity: Entity) -> Vec<Entity> {
+        self.linked(entity, LinkKind::carries_power)
+    }
+
+    /// The ship modules docked to `entity`, directly or through others in between: the rest of its ship. Not `entity`
+    /// itself.
+    pub(crate) fn docked(&self, entity: Entity) -> Vec<Entity> {
+        self.linked(entity, |kind| kind == LinkKind::Dock)
+    }
+
+    /// The entities joined to `entity` by the kinds of links `kinds` lets through, directly or through others in
+    /// between. Not `entity` itself.
+    fn linked(&self, entity: Entity, kinds: impl Fn(LinkKind) -> bool) -> Vec<Entity> {
         let body_entity = |body: &BodyPtr<UserData>| body.borrow().get_user_data().and_then(|data| data.entity);
         let ends: Vec<(Entity, Entity)> = self.links.iter()
-            .filter(|link| link.kind.carries_power())
+            .filter(|link| kinds(link.kind))
             .filter_map(|link| Some((body_entity(&link.a)?, body_entity(&link.b)?)))
             .collect();
 
@@ -545,11 +557,11 @@ impl PhysicsWorlds {
             .collect();
 
         let power_indicators = power_indicators_json(body_json).map(|center| scale * center).collect();
-        let extension_ports: Vec<(Side, B2vec2)> = extension_ports(path, &json).into_iter()
-            .filter_map(|(name, at)| match Side::from_rube(&name) {
-                Some(side) => Some((side, scale * at)),
+        let extension_ports: Vec<(PortName, B2vec2)> = extension_ports(path, &json).into_iter()
+            .filter_map(|(name, at)| match PortName::from_rube(&name) {
+                Some(port) => Some((port, scale * at)),
                 None => {
-                    warn!("{path}: extension port {name} is not north, south, east or west");
+                    warn!("{path}: extension port {name} is not on the north, south, east or west side");
                     None
                 }
             })
@@ -557,8 +569,8 @@ impl PhysicsWorlds {
 
         let world = self.get_mut(id);
         let body = create_body(&world.world, body_json, scale);
-        for (side, at) in &extension_ports {
-            add_docking_port(&body, *at, side.turn());
+        for (port, at) in &extension_ports {
+            add_docking_port(&body, *at, port.side.turn());
         }
         body.borrow_mut().set_transform(position, angle);
         // So whatever touches the body can tell which entity it touched

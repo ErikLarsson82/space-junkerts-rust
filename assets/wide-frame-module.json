@@ -1,0 +1,217 @@
+
+{
+	"allowSleep" : true,
+	"autoClearForces" : true,
+	"body" : 
+	[
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"fixture" : 
+			[
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : -0.9000000000000000,
+							"y" : -0.4500000000000000
+						},
+						"radius" : 0.02466397546231747
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "extension_port",
+							"string" : "south_alpha"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "extension_port_south_alpha_fixture"
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : 0.9000000000000000,
+							"y" : -0.4500000000000000
+						},
+						"radius" : 0.02466397546231747
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "extension_port",
+							"string" : "south_beta"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "extension_port_south_beta_fixture"
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : -0.9000000000000000,
+							"y" : 0.4500000000000000
+						},
+						"radius" : 0.02466397546231747
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "extension_port",
+							"string" : "north_alpha"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "extension_port_north_alpha_fixture"
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : 0.9000000000000000,
+							"y" : 0.4500000000000000
+						},
+						"radius" : 0.02466397546231747
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "extension_port",
+							"string" : "north_beta"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "extension_port_north_beta_fixture"
+				},
+				
+				{
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "wide_base_module_fixture",
+					"polygon" : 
+					{
+						"vertices" : 
+						{
+							"x" : 
+							[
+								1.300658702850342,
+								1.300658702850342,
+								-1.300658702850342,
+								-1.300658702850342
+							],
+							"y" : 
+							[
+								-0.3995546102523804,
+								0.3995546102523804,
+								0.3995546102523804,
+								-0.3995546102523804
+							]
+						}
+					}
+				}
+			],
+			"linearVelocity" : 0,
+			"massData-I" : 1.290601015090942,
+			"massData-center" : 
+			{
+				"x" : 9.007316293718759e-06,
+				"y" : -3.693586677400162e-06
+			},
+			"massData-mass" : 2.086380958557129,
+			"name" : "wide_base_module_body",
+			"position" : 0,
+			"type" : 2
+		}
+	],
+	"collisionbitplanes" : 
+	{
+		"names" : 
+		[
+			"bitplane1",
+			"bitplane2",
+			"bitplane3",
+			"bitplane4",
+			"bitplane5",
+			"bitplane6",
+			"bitplane7",
+			"bitplane8",
+			"bitplane9",
+			"bitplane10",
+			"bitplane11",
+			"bitplane12",
+			"bitplane13",
+			"bitplane14",
+			"bitplane15",
+			"bitplane16",
+			"bitplane17",
+			"bitplane18",
+			"bitplane19",
+			"bitplane20",
+			"bitplane21",
+			"bitplane22",
+			"bitplane23",
+			"bitplane24",
+			"bitplane25",
+			"bitplane26",
+			"bitplane27",
+			"bitplane28",
+			"bitplane29",
+			"bitplane30",
+			"bitplane31",
+			"bitplane32"
+		]
+	},
+	"continuousPhysics" : true,
+	"gravity" : 
+	{
+		"x" : 0,
+		"y" : -10
+	},
+	"image" : 
+	[
+		
+		{
+			"aspectScale" : 1,
+			"body" : -1,
+			"center" : 0,
+			"corners" : 
+			{
+				"x" : [ -1.3, 1.3, 1.3, -1.3 ],
+				"y" : [ -0.4, -0.4, 0.4, 0.4 ]
+			},
+			"file" : "1x/wide-frame-module.png",
+			"filter" : 0,
+			"glDrawElements" : [ 0, 1, 2, 2, 3, 0 ],
+			"glTexCoordPointer" : [ 0.0, 0.0, 1, 0.0, 1, 1, 0.0, 1 ],
+			"glVertexPointer" : [ -1.3, -0.4, 1.3, -0.4, 1.3, 0.4, -1.3, 0.4 ],
+			"name" : "image0",
+			"opacity" : 0.5,
+			"scale" : 0.8
+		}
+	],
+	"positionIterations" : 3,
+	"stepsPerSecond" : 60.0,
+	"subStepping" : false,
+	"velocityIterations" : 8,
+	"warmStarting" : true
+}

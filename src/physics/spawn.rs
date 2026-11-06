@@ -28,6 +28,8 @@ const ASTEROID_PATH: &str = "assets/asteroid.json";
 pub(crate) const ASTEROID_A_PATH: &str = "assets/asteroid-a.json";
 const SHIP_ALPHA_PATH: &str = "assets/ship-alpha.json";
 pub(crate) const CARGO_MODULE_PATH: &str = "assets/cargo-module.json";
+// What a schematic builds, see construction.rs
+pub(crate) const WIDE_FRAME_MODULE_PATH: &str = "assets/wide-frame-module.json";
 // Bonded to the big asteroid, so it doesn't move
 pub(crate) const DRILL_STATION_PATH: &str = "assets/drill-station-module.json";
 const ELECTRONIC_CIRCUIT_PATH: &str = "assets/electronic-circuit.json";
@@ -54,6 +56,9 @@ const START_ASTEROID_A_OFFSETS: [Vec2; 5] = [
 const MAX_ASTEROID_A: usize = 6;
 // Where the claw module is at the start, from the player spawn point, in meters. To the left of the players.
 const START_CLAW_MODULE_OFFSET: Vec2 = Vec2::new(-1.5, -0.3);
+// In sandbox mode a second cargo module floats this far from the first, relative to it, in meters: north of it, with
+// its south port a little off the first one's north port, so the two can be nudged together and docked
+const SECOND_CARGO_MODULE_OFFSET: Vec2 = Vec2::new(0.1, 1.4);
 // Where one of each raw material is at the start, from the player spawn point, in meters. Above where the players spawn.
 const START_RAW_MATERIAL_OFFSETS: [(RawMaterial, Vec2); 3] = [
     (RawMaterial::ElectronicCircuit, Vec2::new(-0.25, 1.)),
@@ -79,6 +84,11 @@ pub(crate) struct ShipAlpha;
 #[derive(Component)]
 #[require(RawStorage = RawStorage::new(CARGO_MODULE_CAPACITY), UsesPower, Generator)]
 pub(crate) struct CargoModule;
+
+/// A bare frame with docking ports for other ship modules on both its long sides. It has no inside, storage or power
+/// of its own.
+#[derive(Component)]
+pub(crate) struct WideFrameModule;
 
 /// The smallest unit things are made of, floating about as a body of its own
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
@@ -130,8 +140,17 @@ fn spawn_deep_space(
     mut worlds: NonSendMut<PhysicsWorlds>,
     sandbox: Res<Sandbox>,
 ) {
+    // The one that isn't derelict, looked up before spawn_world takes the spawns
+    let first_cargo_module = worlds.get(WorldId::DEEP_SPACE).spawns.iter()
+        .find(|spawn| spawn.name == "spawn_cargo_module" && !spawn.derelict)
+        .map(|spawn| (spawn.position, spawn.angle));
     spawn_world(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE);
 
+    // A second cargo module to dock to the first, see ship_modules.rs
+    if sandbox.0 && let Some((position, angle)) = first_cargo_module {
+        let at = position + to_b2(Vec2::from_angle(angle).rotate(SECOND_CARGO_MODULE_OFFSET));
+        spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CARGO_MODULE_PATH, at, angle, CargoModule);
+    }
     // In sandbox mode, one of everything to try out around the players
     if sandbox.0 && let Some((position, _)) = worlds.get(WorldId::DEEP_SPACE).player_spawn {
         for offset in START_METALS_OFFSETS {
@@ -259,21 +278,21 @@ pub(crate) fn spawn_prefab_scaled(
         commands.entity(entity).add_child(indicator);
     }
     if !prefab.extension_ports.is_empty() {
-        let ports = prefab.extension_ports.iter()
-            .map(|&(side, at)| {
+        let ports = prefab.extension_ports.into_iter()
+            .map(|(name, at)| {
                 let mut port = commands.spawn((
                     Transform::from_translation((to_vec2(at) * PIXELS_PER_METER).extend(DOCKING_PORT_Z))
-                        .with_rotation(Quat::from_rotation_z(side.turn())),
+                        .with_rotation(Quat::from_rotation_z(name.side.turn())),
                     id.render_layers(),
                 ));
                 if let Some(sprite) = prefab_sprite(asset_server, DOCKING_PORT_PATH) {
                     port.insert(sprite);
                 }
-                (side, at, port.id())
+                (name, at, port.id())
             })
             .collect::<Vec<_>>();
         commands.entity(entity).add_children(&ports.iter().map(|(.., port)| *port).collect::<Vec<_>>());
-        commands.entity(entity).insert(ExtensionPorts::new(&ports));
+        commands.entity(entity).insert(ExtensionPorts::new(ports));
     }
     for interactable in prefab.interactables {
         // A child of the prefab, so it follows the body around

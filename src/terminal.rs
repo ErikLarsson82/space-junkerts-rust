@@ -18,6 +18,7 @@ use ratatui::{
 use crate::{
     ControllerInput, FreeMode, Sandbox,
     camera::{MainView, view_names, view_options},
+    claw::ClawModule,
     crafting::{Recipe, Upgrade, Upgrades, can_afford, pay},
     derelict::Derelict,
     drill_station::DrillStation,
@@ -26,10 +27,13 @@ use crate::{
     enemy::DistressCall,
     interact::{BatteryCharge, Interactable, ON_BOARD_CAPACITY},
     inventory::{CargoInventory, equipment_name},
-    physics::{InWorld, PIXELS_PER_METER, PhysicsWorlds, RawMaterial, ShipAlpha, WorldId, world_to_meters},
+    physics::{
+        CargoModule, InWorld, PIXELS_PER_METER, PhysicsWorlds, RawMaterial, ShipAlpha, WideFrameModule, WorldId,
+        world_to_meters,
+    },
     player::{Player, PlayerParts},
     power::Powered,
-    ship_modules::{ExtensionPorts, PortState, ShipModuleType, ShipPart, Side},
+    ship_modules::{DockingSensor, DrillModule, ExtensionPorts, FlashedPorts, PortState, ShipModuleType, ShipPart},
     spacecraft::{self, Fuel, Spacecraft, SpacecraftPart, Victory, tethered_to},
     storage::{ASTRONAUT_CAPACITY_PER_UPGRADE, RawStorage},
 };
@@ -67,10 +71,14 @@ enum Menu {
     Upgrade,
     /// The sticks fly the ship module the terminal is in, see pilot.rs. Has no entries, back stops piloting.
     Pilot,
-    /// The extension ports of the ship module the terminal is in, and autobuild, see ship_modules.rs
+    /// The free extension ports of the ship the terminal is in, which is its module and the modules docked to it, and
+    /// autobuild, see ship_modules.rs
     BuildShipModule,
-    /// The ship modules that can be built on the port on this side
-    ChooseShipModule(Side),
+    /// The ship modules that can be built on the port with this index in the ExtensionPorts of this module
+    ChooseShipModule(Entity, usize),
+    /// What the docking sensors of the ship see, and docking to another ship once the ports are aligned, see
+    /// ship_modules.rs
+    Docking,
     /// What the spacecraft still needs, and travelling away in it once it has it all
     SpaceTravel,
     /// Starts and stops the generator of the module the terminal is in, and shows how far along it is, see generator.rs
@@ -121,10 +129,12 @@ enum Task {
     ToggleDrillStation,
     /// Starts the generator of the module the terminal is in when true, and stops it when false, see generator.rs
     RunGenerator(bool),
-    /// Puts a blueprint of a ship module on the docking port on this side, see ship_modules.rs
-    StartShipModule(Side, ShipModuleType),
-    /// Switches autobuild of the module's blueprints on or off
+    /// Puts a blueprint of a ship module on the docking port with this index of this module, see ship_modules.rs
+    StartShipModule(Entity, usize, ShipModuleType),
+    /// Switches autobuild of the ship's blueprints on or off
     ToggleAutobuild,
+    /// Docks the ship to the other ship its docking sensors show aligned
+    Dock,
     /// Travels away in the spacecraft, which shows the victory
     Travel,
 }
@@ -166,6 +176,14 @@ enum ModuleKind {
     Other(Option<bool>),
 }
 
+/// The docking ports of one ship module of the ship a terminal is in, and what the module is called there. None for the
+/// module the terminal is in.
+struct ShipPorts<'a> {
+    module: Entity,
+    name: Option<&'static str>,
+    ports: &'a ExtensionPorts,
+}
+
 /// The machines of the ship modules, which decide what the terminals in them can do
 #[derive(SystemParam)]
 struct Machines<'w, 's> {
@@ -174,6 +192,7 @@ struct Machines<'w, 's> {
     ship_alphas: Query<'w, 's, (), With<ShipAlpha>>,
     extension_ports: Query<'w, 's, &'static mut ExtensionPorts>,
     ship_parts: Query<'w, 's, &'static ShipPart>,
+    names: Query<'w, 's, (Has<CargoModule>, Has<WideFrameModule>, Has<ClawModule>, Has<DrillModule>)>,
 }
 
 impl Machines<'_, '_> {
@@ -186,6 +205,40 @@ impl Machines<'_, '_> {
             Ok(station) => ModuleKind::DrillStation(station.on),
             Err(_) if self.ship_alphas.contains(module) => ModuleKind::ShipAlpha,
             Err(_) => ModuleKind::Other(self.generators.get(module).ok().map(|generator| generator.running)),
+        }
+    }
+
+    /// The module and the modules docked to it, the module first
+    fn ship_modules(&self, worlds: &PhysicsWorlds, module: Option<Entity>) -> Vec<Entity> {
+        let Some(module) = module else {
+            return Vec::new();
+        };
+        let docked = worlds.worlds.values().flat_map(|world| world.docked(module));
+        std::iter::once(module).chain(docked).collect()
+    }
+
+    /// The docking ports of the ship the module is part of, by module, the module's own first
+    fn ship_ports(&self, worlds: &PhysicsWorlds, module: Option<Entity>) -> Vec<ShipPorts<'_>> {
+        self.ship_modules(worlds, module).into_iter()
+            .filter_map(|entity| {
+                let ports = self.extension_ports.get(entity).ok()?;
+                let name = (Some(entity) != module).then(|| self.name(entity));
+                Some(ShipPorts { module: entity, name, ports })
+            })
+            .collect()
+    }
+
+    /// What a ship module is called in the terminal
+    fn name(&self, module: Entity) -> &'static str {
+        if let Ok(part) = self.ship_parts.get(module) {
+            return part.0.name();
+        }
+        match self.names.get(module) {
+            Ok((true, ..)) => "cargo module",
+            Ok((_, true, ..)) => "wide frame",
+            Ok((_, _, true, _)) => "claw",
+            Ok((.., true)) => "drill",
+            _ => "module",
         }
     }
 
@@ -206,6 +259,7 @@ impl Menu {
         spacecraft: &Spacecraft,
         fuel: Fuel,
         ports: Option<&ExtensionPorts>,
+        ship_ports: &[ShipPorts],
     ) -> Vec<(String, Command)> {
         let entries = || self.entries(sandbox).iter().map(|(name, command)| (name.to_string(), *command));
         match self {
@@ -238,32 +292,42 @@ impl Menu {
                     ("Handcrank".to_owned(), Command::Open(Menu::Handcrank)),
                 ]
             }
-            // Only a free port can get a blueprint
+            // The free ports of every module of the ship, and the blueprints on them. Only a free port can get one.
             Menu::BuildShipModule => {
-                let Some(ports) = ports.filter(|ports| !ports.ports.is_empty()) else {
-                    return vec![("No extension ports".to_owned(), Command::Disabled)];
-                };
-                let mut entries: Vec<(String, Command)> = ports.ports.iter()
-                    .map(|port| {
-                        let side = port.side.name();
+                let mut entries: Vec<(String, Command)> = Vec::new();
+                for ship in ship_ports {
+                    for (index, port) in ship.ports.ports.iter().enumerate() {
+                        let name = match ship.name {
+                            Some(module) => format!("{} port ({module})", port.name.title()),
+                            None => format!("{} port", port.name.title()),
+                        };
                         match port.state {
-                            PortState::Free => (format!("{side} port"), Command::Open(Menu::ChooseShipModule(port.side))),
+                            PortState::Free => entries.push((name, Command::Open(Menu::ChooseShipModule(ship.module, index)))),
                             PortState::Building { module, .. } => {
-                                (format!("{side} port: {} blueprint", module.name().to_lowercase()), Command::Disabled)
+                                entries.push((format!("{name}: {} blueprint", module.name().to_lowercase()), Command::Disabled));
                             }
-                            PortState::Docked { built: Some(module), .. } => {
-                                (format!("{side} port: {}", module.name().to_lowercase()), Command::Disabled)
-                            }
-                            PortState::Docked { built: None, .. } => (format!("{side} port: docked"), Command::Disabled),
+                            PortState::Docked { .. } => {}
                         }
-                    })
-                    .collect();
-                let toggle = if ports.autobuild { "Disable autobuild" } else { "Enable autobuild" };
+                    }
+                }
+                if entries.is_empty() {
+                    return vec![("No free extension ports".to_owned(), Command::Disabled)];
+                }
+                let autobuild = ship_ports.iter().any(|ship| ship.ports.autobuild);
+                let toggle = if autobuild { "Disable autobuild" } else { "Enable autobuild" };
                 entries.push((toggle.to_owned(), Command::Do(Task::ToggleAutobuild)));
                 entries
             }
-            Menu::ChooseShipModule(side) => ShipModuleType::ALL.iter()
-                .map(|&module| (module.name().to_owned(), Command::Do(Task::StartShipModule(side, module))))
+            // Only aligned ports can be docked
+            Menu::Docking => match ports.filter(|ports| !ports.ports.is_empty()) {
+                None => vec![("No docking ports".to_owned(), Command::Disabled)],
+                Some(ports) if matches!(ports.sensor, DockingSensor::Aligned { .. }) => {
+                    vec![("Dock".to_owned(), Command::Do(Task::Dock))]
+                }
+                Some(_) => vec![("Dock".to_owned(), Command::Disabled)],
+            },
+            Menu::ChooseShipModule(ship_module, index) => ShipModuleType::ALL.iter()
+                .map(|&module| (module.name().to_owned(), Command::Do(Task::StartShipModule(ship_module, index, module))))
                 .collect(),
             Menu::SpaceTravel => vec![match spacecraft.can_travel(fuel) {
                 true => ("Travel!".to_owned(), Command::Do(Task::Travel)),
@@ -283,6 +347,7 @@ impl Menu {
                 ("Craft item", Command::Open(Menu::Craft)),
                 ("Upgrade astronaut", Command::Open(Menu::Upgrade)),
                 ("Build ship module", Command::Open(Menu::BuildShipModule)),
+                ("Docking", Command::Open(Menu::Docking)),
                 ("Space travel", Command::Open(Menu::SpaceTravel)),
                 ("Recharge astronauts", Command::Open(Menu::Recharge)),
                 ("Generator", Command::Open(Menu::Generator)),
@@ -297,6 +362,7 @@ impl Menu {
                 ("Craft item", Command::Open(Menu::Craft)),
                 ("Upgrade", Command::Open(Menu::Upgrade)),
                 ("Build ship module", Command::Open(Menu::BuildShipModule)),
+                ("Docking", Command::Open(Menu::Docking)),
                 ("Space travel", Command::Open(Menu::SpaceTravel)),
                 ("Recharge astronauts", Command::Open(Menu::Recharge)),
                 ("Generator", Command::Open(Menu::Generator)),
@@ -319,7 +385,7 @@ impl Menu {
                 ("EMP", Command::Do(Task::Craft(Recipe::Emp))),
                 ("Battery", Command::Do(Task::Craft(Recipe::Battery))),
                 ("Handheld claw", Command::Do(Task::Craft(Recipe::Claw))),
-                ("Cargo module schematic", Command::Do(Task::Craft(Recipe::CargoModuleSchematic))),
+                ("Wide frame module schematic", Command::Do(Task::Craft(Recipe::WideFrameModuleSchematic))),
             ],
             Menu::Battery => &[
                 ("Charge personal battery", Command::Charge(Charge::Personal)),
@@ -332,7 +398,8 @@ impl Menu {
             | Menu::Camera
             | Menu::Pilot
             | Menu::BuildShipModule
-            | Menu::ChooseShipModule(_)
+            | Menu::ChooseShipModule(..)
+            | Menu::Docking
             | Menu::SpaceTravel
             | Menu::Recharge
             | Menu::Generator
@@ -514,7 +581,9 @@ fn choose_in_terminals(
         let fuel = Fuel::new(screen.module.map_or(0, |module| spacecraft::tethered_ice(&worlds, module, ice_in)), free.0);
         let spacecraft = machines.spacecraft(&worlds, screen.module);
         let ports = screen.module.and_then(|module| machines.extension_ports.get(module).ok());
-        let entries = screen.menu.current_entries(sandbox.0, &views, module, &spacecraft, fuel, ports);
+        let ship_ports = machines.ship_ports(&worlds, screen.module);
+        let entries = screen.menu.current_entries(sandbox.0, &views, module, &spacecraft, fuel, ports, &ship_ports);
+        drop(ship_ports);
         let Some(task) = choose_in_terminal(controller_input, &mut screen, &entries) else {
             continue;
         };
@@ -545,11 +614,11 @@ fn choose_in_terminals(
             continue;
         }
         // The blueprint takes its raw materials later, see ship_modules.rs
-        if let Task::StartShipModule(side, built) = task {
-            if let Some(mut ports) = screen.module.and_then(|module| machines.extension_ports.get_mut(module).ok())
-                && ports.start(side, built)
+        if let Task::StartShipModule(ship_module, index, built) = task {
+            if let Ok(mut ports) = machines.extension_ports.get_mut(ship_module)
+                && ports.start(index, built)
             {
-                let side = side.name().to_lowercase();
+                let side = ports.ports[index].name.title().to_lowercase();
                 screen.message = Some(format!("{} blueprint on the {side} port.", built.name()));
             }
             // Back to the ports, where it shows
@@ -560,9 +629,22 @@ fn choose_in_terminals(
             continue;
         }
         if let Task::ToggleAutobuild = task {
+            // For every module of the ship, as any one that has it on feeds them all
+            let ship = machines.ship_modules(&worlds, screen.module);
+            let on = !ship.iter().any(|module| machines.extension_ports.get(*module).is_ok_and(|ports| ports.autobuild));
+            for module in ship {
+                if let Ok(mut ports) = machines.extension_ports.get_mut(module) {
+                    ports.autobuild = on;
+                }
+            }
+            screen.message = Some(if on { "Autobuild on." } else { "Autobuild off." }.into());
+            continue;
+        }
+        // Docked in ship_modules.rs, before the sensors look again
+        if let Task::Dock = task {
             if let Some(mut ports) = screen.module.and_then(|module| machines.extension_ports.get_mut(module).ok()) {
-                ports.autobuild = !ports.autobuild;
-                screen.message = Some(if ports.autobuild { "Autobuild on." } else { "Autobuild off." }.into());
+                ports.dock = true;
+                screen.message = Some("Docked.".into());
             }
             continue;
         }
@@ -601,7 +683,8 @@ fn choose_in_terminals(
             | Task::ToggleDrillStation
             | Task::RunGenerator(_)
             | Task::StartShipModule(..)
-            | Task::ToggleAutobuild => {
+            | Task::ToggleAutobuild
+            | Task::Dock => {
                 unreachable!("handled above")
             }
         });
@@ -774,7 +857,9 @@ fn draw_terminals(
     sandbox: Res<Sandbox>,
     free: Res<FreeMode>,
     machines: Machines,
+    mut flashed: ResMut<FlashedPorts>,
 ) {
+    flashed.0.clear();
     let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
     // An astronaut tethered to a module isn't one, so what it carries isn't fuel
     let ice_in = |entity| storages.get(entity).ok().filter(|_| !players.contains(entity)).map(|stored| stored.count(RawMaterial::Ice));
@@ -807,10 +892,18 @@ fn draw_terminals(
                 let fuel = Fuel::new(screen.module.map_or(0, |module| spacecraft::tethered_ice(&worlds, module, ice_in)), free.0);
                 let spacecraft = machines.spacecraft(&worlds, screen.module);
                 let ports = screen.module.and_then(|module| machines.extension_ports.get(module).ok());
-                let entries = screen.menu.current_entries(sandbox.0, &views, module, &spacecraft, fuel, ports);
+                let ship_ports = machines.ship_ports(&worlds, screen.module);
+                let entries = screen.menu.current_entries(sandbox.0, &views, module, &spacecraft, fuel, ports, &ship_ports);
+                // The port the screen is about flashes in deep space
+                match (screen.menu, entries.get(screen.selected).map(|(_, command)| *command)) {
+                    (Menu::ChooseShipModule(module, index), _)
+                    | (_, Some(Command::Open(Menu::ChooseShipModule(module, index)))) => flashed.0.push((module, index)),
+                    _ => {}
+                }
                 let details = match screen.menu {
                     Menu::SpaceTravel => Some(requirements(&spacecraft, fuel)),
-                    Menu::BuildShipModule => ports.map(ship_module_status),
+                    Menu::BuildShipModule => Some(ship_module_status(&ship_ports)),
+                    Menu::Docking => ports.map(|ports| docking_status(ports.sensor)),
                     // The same ice as for the spacecraft's fuel
                     Menu::Generator => screen.module
                         .and_then(|module| machines.generators.get(module).ok())
@@ -934,7 +1027,7 @@ fn draw_terminal(
         Some((_, Command::Do(Task::Craft(recipe)))) => {
             Some(needs(if free { "Needs, free in free mode" } else { "Needs" }, recipe.cost(), stored))
         }
-        Some((_, Command::Do(Task::StartShipModule(_, module)))) => {
+        Some((_, Command::Do(Task::StartShipModule(.., module)))) => {
             Some(needs(if free { "Needs, free in free mode" } else { "Needs" }, module.cost(), stored))
         }
         Some((_, Command::Do(Task::Upgrade(upgrade)))) => {
@@ -962,7 +1055,8 @@ fn draw_terminal(
             Menu::Camera => "Camera".to_owned(),
             Menu::Upgrade => "Upgrade astronaut".to_owned(),
             Menu::BuildShipModule => "Build ship module".to_owned(),
-            Menu::ChooseShipModule(side) => format!("{} port", side.name()),
+            Menu::ChooseShipModule(..) => "Choose ship module".to_owned(),
+            Menu::Docking => "Docking".to_owned(),
             Menu::SpaceTravel => "Space travel".to_owned(),
             Menu::Recharge => "Recharge astronauts".to_owned(),
             Menu::Generator => "Generator".to_owned(),
@@ -1034,20 +1128,37 @@ fn draw_handcrank(mut tui: Mut<Tui>) {
     });
 }
 
-/// How far along the blueprint on each port is, and whether autobuild is on
-fn ship_module_status(ports: &ExtensionPorts) -> Paragraph<'static> {
-    let mut lines = vec![if ports.autobuild { Line::from("Autobuild: on".green()) } else { Line::from("Autobuild: off") }];
-    for port in &ports.ports {
+/// How far along the blueprint on each port of the ship is, and whether autobuild is on
+fn ship_module_status(ship_ports: &[ShipPorts]) -> Paragraph<'static> {
+    let autobuild = ship_ports.iter().any(|ship| ship.ports.autobuild);
+    let mut lines = vec![if autobuild { Line::from("Autobuild: on".green()) } else { Line::from("Autobuild: off") }];
+    for (ship, port) in ship_ports.iter().flat_map(|ship| ship.ports.ports.iter().map(move |port| (ship, port))) {
         let PortState::Building { module, .. } = port.state else {
             continue;
         };
-        lines.push(Line::from(format!("{} port: {}", port.side.name(), module.name().to_lowercase())));
+        let on = ship.name.map_or(String::new(), |name| format!(" ({name})"));
+        lines.push(Line::from(format!("{} port{on}: {}", port.name.title(), module.name().to_lowercase())));
         for (material, delivered, needed) in port.progress() {
             let line = Line::from(format!("  {:<18}{:>6}", material_name(material), format!("{delivered}/{needed}")));
             lines.push(if delivered >= needed { line.green() } else { line });
         }
     }
     Paragraph::new(lines).block(Block::bordered().title("Blueprints"))
+}
+
+/// What the docking sensors see
+fn docking_status(sensor: DockingSensor) -> Paragraph<'static> {
+    let lines = match sensor {
+        DockingSensor::Nothing => vec![Line::from("Nothing in sensor range")],
+        DockingSensor::InRange { distance, degrees } => vec![
+            Line::from("Docking port in range".yellow()),
+            Line::from(format!("{:<20}{:>8}", "Distance", format!("{distance:.2} m"))),
+            Line::from(format!("{:<20}{:>8}", "Angle off", format!("{degrees:.0} deg"))),
+            Line::from("Align the ports to dock"),
+        ],
+        DockingSensor::Aligned { .. } => vec![Line::from("Docking ports aligned - ready to dock".green())],
+    };
+    Paragraph::new(lines).block(Block::bordered().title("Sensors"))
 }
 
 /// A line for each thing the spacecraft needs to travel, green when it has it and red when it doesn't

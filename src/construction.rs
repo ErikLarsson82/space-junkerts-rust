@@ -1,4 +1,7 @@
-//! Placing a schematic as a construction site, and building the module it shows once enough raw materials are brought to it
+//! Placing a schematic as a construction site, and building the wide frame module it shows once enough raw materials
+//! are brought to it
+
+use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 use box2d_rs::b2_math::B2vec2;
@@ -7,7 +10,7 @@ use crate::{
     ControllerInput, FreeMode,
     interact::{self, DepositRequested},
     physics::{
-        self, CARGO_MODULE_PATH, CargoModule, InWorld, PhysicsWorlds, RawMaterial, WorldId, meters_to_world,
+        self, InWorld, PhysicsWorlds, RawMaterial, WIDE_FRAME_MODULE_PATH, WideFrameModule, WorldId, meters_to_world,
         prefab_sprite, spawn_prefab, to_vec2,
     }, player::{Equipment, Player},
     storage::RawStorage,
@@ -29,8 +32,8 @@ const METAL_NEEDED: u32 = 3;
 // This many electronic circuits have to be brought to a construction site before it is built
 const ELECTRONIC_CIRCUIT_NEEDED: u32 = 1;
 
-/// A placed schematic. Its sensor takes in the raw materials that touch it, and it turns into a cargo module once it
-/// has enough of each.
+/// A placed schematic. Its sensor takes in the raw materials that touch it, and it turns into a wide frame module once
+/// it has enough of each.
 #[derive(Component, Default)]
 struct ConstructionSite {
     metal: u32,
@@ -170,8 +173,9 @@ fn deposit_raw_materials(
     }
 }
 
-/// Takes in the raw materials that touch a construction site, as long as it still needs them, and builds the cargo
-/// module once it has enough of each. In free mode it is built right away.
+/// Takes in the raw materials that touch a construction site, as long as it still needs them, and builds the wide
+/// frame module once it has enough of each. In free mode it is built right away. It is turned across the way the
+/// site was placed, so its long sides face the astronaut who placed it and away, and it doesn't reach back into her.
 /// After the step, as bodies can't be destroyed during it.
 fn build_constructions(
     mut commands: Commands,
@@ -222,7 +226,8 @@ fn build_constructions(
             };
             world.remove(site);
             commands.entity(site).despawn();
-            spawn_prefab(&mut commands, &asset_server, &mut worlds, in_world.0, CARGO_MODULE_PATH, position, angle, CargoModule);
+            let angle = angle + FRAC_PI_2;
+            spawn_prefab(&mut commands, &asset_server, &mut worlds, in_world.0, WIDE_FRAME_MODULE_PATH, position, angle, WideFrameModule);
         }
     }
 }

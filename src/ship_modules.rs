@@ -1,15 +1,22 @@
-//! Ship modules built onto the docking ports of another: the cockpit and the engine of the spacecraft, and the claw
-//! module, which chomps what drifts into it while the ship powers it, see claw.rs. A port gets a blueprint at a
+//! Ship modules built onto the docking ports of another: the cockpit and the engine of the spacecraft, the claw
+//! module, which chomps what drifts into it while the ship powers it, see claw.rs, and the drill module, which doesn't
+//! drill yet. A port gets a blueprint at a
 //! terminal, drawn where the module will be. While autobuild is on, the blueprint takes the raw
 //! materials it needs from the storage of the ship, one every AUTOBUILD_SECONDS. Once it has them all, or right away in
 //! free mode, the module is built in its place and docked to the ship, see LinkKind::Dock.
 //! Two modules dock port to port: the port of the new one on the port of the ship, facing each other, so the two
 //! overlap and only one of them is drawn.
-//! The claw module stands in for the art and body of the cockpit and the engine for now, see ShipModuleType::path.
+//! Two ships dock the same way: the docking sensors of a ship look for a free port of another ship close to a free
+//! port of its own, and once the two face each other closely enough the ships can be docked at a terminal. The other
+//! ship is moved the last bit, so the ports line up exactly.
+//! A docking port picked at a terminal flashes, so the players can see which one it is.
 //! Not here: the docking ports are added to the bodies in physics, see extension_ports. The terminal menus are in
 //! terminal.rs, and what the parts make up is in spacecraft.rs.
 
-use std::{collections::HashMap, f32::consts::FRAC_PI_2};
+use std::{
+    collections::{HashMap, HashSet},
+    f32::consts::FRAC_PI_2,
+};
 
 use bevy::prelude::*;
 use box2d_rs::b2_math::B2vec2;
@@ -19,20 +26,30 @@ use crate::{
     claw::{CLAW_MODULE_PATH, ClawModule},
     effects::Gain,
     physics::{
-        self, InWorld, PhysicsWorlds, RawMaterial, extension_ports, load_json, meters_to_world, prefab_sprite,
-        spawn_prefab, to_b2, to_vec2,
+        self, InWorld, PhysicsWorld, PhysicsWorlds, RawMaterial, WorldId, extension_ports, load_json, meters_to_world,
+        prefab_sprite, spawn_prefab, to_b2, to_vec2,
     },
     player::Player,
     spacecraft::{SpacecraftPart, tethered_to},
     storage::RawStorage,
 };
 
+const COCKPIT_MODULE_PATH: &str = "assets/cockpit-module.json";
+const ENGINE_MODULE_PATH: &str = "assets/engine-module.json";
+const DRILL_MODULE_PATH: &str = "assets/drill-module.json";
 // A blueprint is drawn with the art of a placed schematic, stretched to the size of the part
 const BLUEPRINT_IMAGE: &str = "4x/schematic-construction-area.png";
 // Behind the ship modules, like a construction site
 const BLUEPRINT_Z: f32 = 0.8;
 // While autobuild is on, a blueprint takes one raw material from the ship's storage this often, in seconds
 const AUTOBUILD_SECONDS: f32 = 0.5;
+// The docking sensors see a free port of another ship this close to a free port of their own, in meters
+const SENSOR_RANGE: f32 = 3.;
+// A docking port picked at a terminal blinks this many times a second
+const FLASHES_PER_SECOND: f32 = 4.;
+// Two ports are aligned when they are this close, in meters, and face each other this closely, in degrees
+const ALIGNED_DISTANCE: f32 = 0.25;
+const ALIGNED_DEGREES: f32 = 15.;
 
 /// Which side of a ship module a docking port is on, from the name RUBE gives its extension port
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -79,45 +96,79 @@ impl Side {
     }
 }
 
+/// The name RUBE gives an extension port: the side it is on, and which of the ports on that side it is when there are
+/// more than one, as in "north" or "south_alpha"
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct PortName {
+    pub(crate) side: Side,
+    label: Option<String>,
+}
+
+impl PortName {
+    pub(crate) fn from_rube(name: &str) -> Option<Self> {
+        let (side, label) = match name.split_once('_') {
+            Some((side, label)) => (side, Some(label.to_owned())),
+            None => (name, None),
+        };
+        Some(Self { side: Side::from_rube(side)?, label })
+    }
+
+    /// As in "North" or "South alpha"
+    pub(crate) fn title(&self) -> String {
+        match &self.label {
+            Some(label) => format!("{} {label}", self.side.name()),
+            None => self.side.name().to_owned(),
+        }
+    }
+}
+
 /// The ship modules that can be built on a docking port
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum ShipModuleType {
     Cockpit,
     Engine,
     Claw,
+    Drill,
 }
 
 impl ShipModuleType {
-    pub(crate) const ALL: [ShipModuleType; 3] = [ShipModuleType::Cockpit, ShipModuleType::Engine, ShipModuleType::Claw];
+    pub(crate) const ALL: [ShipModuleType; 4] =
+        [ShipModuleType::Cockpit, ShipModuleType::Engine, ShipModuleType::Claw, ShipModuleType::Drill];
 
     /// The part of the spacecraft it is, if it is one
     fn part(self) -> Option<SpacecraftPart> {
         match self {
             ShipModuleType::Cockpit => Some(SpacecraftPart::Cockpit),
             ShipModuleType::Engine => Some(SpacecraftPart::Engine),
-            ShipModuleType::Claw => None,
+            ShipModuleType::Claw | ShipModuleType::Drill => None,
         }
     }
 
     pub(crate) fn name(self) -> &'static str {
-        match self.part() {
-            Some(part) => part.name(),
-            None => "Claw",
+        match (self, self.part()) {
+            (_, Some(part)) => part.name(),
+            (ShipModuleType::Drill, None) => "Drill",
+            (_, None) => "Claw",
         }
     }
 
     /// The raw materials its blueprint takes, and how many of each
     pub(crate) fn cost(self) -> &'static [(RawMaterial, u32)] {
-        match self.part() {
-            Some(part) => part.cost(),
-            None => &[(RawMaterial::Metal, 4), (RawMaterial::ElectronicCircuit, 1)],
+        match (self, self.part()) {
+            (_, Some(part)) => part.cost(),
+            (ShipModuleType::Drill, None) => &[(RawMaterial::Metal, 5), (RawMaterial::ElectronicCircuit, 1)],
+            (_, None) => &[(RawMaterial::Metal, 4), (RawMaterial::ElectronicCircuit, 1)],
         }
     }
 
-    /// The prefab it is built as, which docks by its first extension port. The parts of the spacecraft are claws
-    /// until they have art and bodies of their own.
+    /// The prefab it is built as, which docks by its first extension port
     fn path(self) -> &'static str {
-        CLAW_MODULE_PATH
+        match self {
+            ShipModuleType::Cockpit => COCKPIT_MODULE_PATH,
+            ShipModuleType::Engine => ENGINE_MODULE_PATH,
+            ShipModuleType::Claw => CLAW_MODULE_PATH,
+            ShipModuleType::Drill => DRILL_MODULE_PATH,
+        }
     }
 }
 
@@ -127,12 +178,13 @@ pub(crate) enum PortState {
     /// A blueprint of `module`, with how many it has been given of each raw material in its cost, in that order.
     /// `blueprint` is its sprite, once it is drawn.
     Building { module: ShipModuleType, delivered: Vec<u32>, blueprint: Option<Entity> },
-    /// Docked to `module`, which is `built` when it was built on this port
-    Docked { module: Entity, built: Option<ShipModuleType> },
+    /// Docked to `module`
+    Docked { module: Entity },
 }
 
 /// Where a ship module can dock to another
 pub(crate) struct Port {
+    pub(crate) name: PortName,
     pub(crate) side: Side,
     /// Relative to the body of the ship module it is on, in meters
     at: B2vec2,
@@ -159,32 +211,61 @@ impl Port {
     }
 }
 
+/// A docking port of a ship module: the module, and the index of the port in its ExtensionPorts
+pub(crate) type PortRef = (Entity, usize);
+
+/// The docking ports picked at the terminals this frame, which flash, see flash_ports
+#[derive(Resource, Default)]
+pub(crate) struct FlashedPorts(pub(crate) Vec<PortRef>);
+
+/// What the docking sensors of a ship see, see scan_docking_ports
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum DockingSensor {
+    Nothing,
+    /// A free port of another ship is in range, but not aligned with the free port of this ship closest to it. How
+    /// far apart they are in meters, and how far from facing each other in degrees.
+    InRange { distance: f32, degrees: f32 },
+    /// A free port of this ship and one of another ship are aligned, and can be docked
+    Aligned { own: PortRef, other: PortRef },
+}
+
 /// The docking ports of a ship module, from the extension ports in its RUBE file, see spawn_prefab
 #[derive(Component)]
 pub(crate) struct ExtensionPorts {
     pub(crate) ports: Vec<Port>,
-    /// The blueprints on the ports take what they need from the ship's storage
+    /// The blueprints on the ports of the ship the module is part of take what they need from the ship's storage, while
+    /// this is on for any module of the ship
     pub(crate) autobuild: bool,
     /// Since autobuild last took a raw material
     seconds: f32,
+    /// What the docking sensors of the ship the module is part of see
+    pub(crate) sensor: DockingSensor,
+    /// Docks to the other ship if the sensor still shows aligned ports, see dock_ships
+    pub(crate) dock: bool,
 }
 
 impl ExtensionPorts {
-    /// The ports by side, where they are relative to the body of the ship module, and their art
-    pub(crate) fn new(ports: &[(Side, B2vec2, Entity)]) -> Self {
-        let ports = ports.iter().map(|&(side, at, sprite)| Port { side, at, sprite, state: PortState::Free }).collect();
-        Self { ports, autobuild: false, seconds: 0. }
+    /// The ports by name, where they are relative to the body of the ship module, and their art
+    pub(crate) fn new(ports: Vec<(PortName, B2vec2, Entity)>) -> Self {
+        let ports = ports.into_iter()
+            .map(|(name, at, sprite)| Port { side: name.side, name, at, sprite, state: PortState::Free })
+            .collect();
+        Self { ports, autobuild: false, seconds: 0., sensor: DockingSensor::Nothing, dock: false }
     }
 
-    /// Puts a blueprint of `module` on the port on `side`, if it is free
-    pub(crate) fn start(&mut self, side: Side, module: ShipModuleType) -> bool {
-        let Some(port) = self.ports.iter_mut().find(|port| port.side == side && matches!(port.state, PortState::Free)) else {
+    /// Puts a blueprint of `module` on the port with this index, if it is free
+    pub(crate) fn start(&mut self, index: usize, module: ShipModuleType) -> bool {
+        let Some(port) = self.ports.get_mut(index).filter(|port| matches!(port.state, PortState::Free)) else {
             return false;
         };
         port.state = PortState::Building { module, delivered: vec![0; module.cost().len()], blueprint: None };
         true
     }
 }
+
+/// A drill module, docked to a ship module. It doesn't drill yet.
+#[derive(Component)]
+pub(crate) struct DrillModule;
 
 /// A built part of the spacecraft, docked to a ship module
 #[derive(Component)]
@@ -206,7 +287,7 @@ fn load_docking_ports(mut commands: Commands) {
     for path in ShipModuleType::ALL.map(ShipModuleType::path) {
         ports.entry(path).or_insert_with(|| {
             let port = extension_ports(path, &load_json(path)).into_iter()
-                .find_map(|(name, at)| Some((Side::from_rube(&name)?, at)));
+                .find_map(|(name, at)| Some((PortName::from_rube(&name)?.side, at)));
             if port.is_none() {
                 warn!("{path} needs an extension port to be docked by");
             }
@@ -239,11 +320,13 @@ fn build_ship_modules(
     modules: Query<(), With<InWorld>>,
     mut visibilities: Query<&mut Visibility>,
 ) {
+    let autobuilding: HashSet<Entity> = ships.iter().filter(|(.., ports)| ports.autobuild).map(|(ship, ..)| ship).collect();
     for (ship, in_world, mut ports) in &mut ships {
         let id = in_world.0;
         let Some(body) = worlds.get(id).bodies.get(&ship).cloned() else {
             continue;
         };
+        let autobuild = autobuilding.contains(&ship) || worlds.get(id).docked(ship).iter().any(|module| autobuilding.contains(module));
         let ports = &mut *ports;
         for port in &mut ports.ports {
             if let PortState::Docked { module, .. } = port.state
@@ -259,7 +342,7 @@ fn build_ship_modules(
         // One raw material at a time, to the first blueprint that needs one the ship has. From the module's own
         // storage first, as it is the first one tethered_to gives.
         let needs_any = ports.ports.iter().any(|port| port.missing().is_some());
-        ports.seconds = if ports.autobuild && needs_any { ports.seconds + time.delta_secs() } else { 0. };
+        ports.seconds = if autobuild && needs_any { ports.seconds + time.delta_secs() } else { 0. };
         if ports.seconds >= AUTOBUILD_SECONDS {
             ports.seconds -= AUTOBUILD_SECONDS;
             let ship_storages = tethered_to(&worlds, ship);
@@ -308,9 +391,10 @@ fn build_ship_modules(
                 (position, body.get_angle() + turn, velocity, body.get_angular_velocity(), body.get_world_point(port.at))
             };
             let path = built.path();
-            let module = match built.part() {
-                Some(part) => spawn_prefab(&mut commands, &asset_server, &mut worlds, id, path, position, angle, ShipPart(part)),
-                None => spawn_prefab(&mut commands, &asset_server, &mut worlds, id, path, position, angle, ClawModule::default()),
+            let module = match (built, built.part()) {
+                (_, Some(part)) => spawn_prefab(&mut commands, &asset_server, &mut worlds, id, path, position, angle, ShipPart(part)),
+                (ShipModuleType::Drill, None) => spawn_prefab(&mut commands, &asset_server, &mut worlds, id, path, position, angle, DrillModule),
+                (_, None) => spawn_prefab(&mut commands, &asset_server, &mut worlds, id, path, position, angle, ClawModule::default()),
             };
             let Some(module) = module else {
                 port.state = PortState::Free;
@@ -321,7 +405,7 @@ fn build_ship_modules(
             part_body.borrow_mut().set_linear_velocity(velocity);
             part_body.borrow_mut().set_angular_velocity(spin);
             world.dock(body.clone(), part_body, dock_at);
-            port.state = PortState::Docked { module, built: Some(built) };
+            port.state = PortState::Docked { module };
             // The new module's ports are only there once its commands have run, so its own port is docked after them.
             // Its art is the one hidden, as the ship's was there first.
             commands.queue(move |world: &mut World| {
@@ -331,13 +415,164 @@ fn build_ship_modules(
                 let Some(port) = ports.ports.iter_mut().find(|port| port.side == own.0) else {
                     return;
                 };
-                port.state = PortState::Docked { module: ship, built: None };
+                port.state = PortState::Docked { module: ship };
                 let sprite = port.sprite;
                 if let Some(mut visibility) = world.get_mut::<Visibility>(sprite) {
                     *visibility = Visibility::Hidden;
                 }
             });
-            info!("{} built on the {} port", built.name(), port.side.name().to_lowercase());
+            info!("{} built on the {} port", built.name(), port.name.title().to_lowercase());
+        }
+    }
+}
+
+/// Where a docking port is, in world meters, and the way out through it
+fn port_in_world(world: &PhysicsWorld, module: Entity, port: &Port) -> Option<(Vec2, Vec2)> {
+    let body = world.bodies.get(&module)?.borrow();
+    let out = Vec2::from_angle(body.get_angle()).rotate(port.side.normal());
+    Some((to_vec2(body.get_world_point(port.at)), out))
+}
+
+/// The docking sensors of every ship module look for the free port of another ship closest to a free port of the
+/// module's own ship, which is the module and the modules docked to it
+fn scan_docking_ports(worlds: NonSend<PhysicsWorlds>, mut ships: Query<(Entity, &InWorld, &mut ExtensionPorts)>) {
+    // Every free port, with where it is, the way out through it, and its world
+    let free: Vec<(PortRef, Vec2, Vec2, WorldId)> = ships.iter()
+        .flat_map(|(module, in_world, ports)| {
+            let world = worlds.get(in_world.0);
+            ports.ports.iter().enumerate()
+                .filter(|(_, port)| matches!(port.state, PortState::Free))
+                .filter_map(move |(index, port)| {
+                    let (at, out) = port_in_world(world, module, port)?;
+                    Some(((module, index), at, out, in_world.0))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+
+    for (module, in_world, mut ports) in &mut ships {
+        let mut ship = worlds.get(in_world.0).docked(module);
+        ship.push(module);
+        // The closest pair, an aligned one before any that isn't: aligned, distance, degrees, own port, other port
+        let mut best: Option<(bool, f32, f32, PortRef, PortRef)> = None;
+        for (own, own_at, own_out, own_world) in free.iter().filter(|(port, ..)| ship.contains(&port.0)) {
+            for (other, other_at, other_out, other_world) in &free {
+                if ship.contains(&other.0) || other_world != own_world {
+                    continue;
+                }
+                let distance = own_at.distance(*other_at);
+                if distance > SENSOR_RANGE {
+                    continue;
+                }
+                let degrees = own_out.angle_to(-*other_out).abs().to_degrees();
+                let aligned = distance <= ALIGNED_DISTANCE && degrees <= ALIGNED_DEGREES;
+                let better = best.is_none_or(|(best_aligned, best_distance, ..)| {
+                    aligned && !best_aligned || aligned == best_aligned && distance < best_distance
+                });
+                if better {
+                    best = Some((aligned, distance, degrees, *own, *other));
+                }
+            }
+        }
+        let sensor = match best {
+            None => DockingSensor::Nothing,
+            Some((true, .., own, other)) => DockingSensor::Aligned { own, other },
+            Some((false, distance, degrees, ..)) => DockingSensor::InRange { distance, degrees },
+        };
+        if ports.sensor != sensor {
+            ports.sensor = sensor;
+        }
+    }
+}
+
+/// Docks the ships whose terminal asked for it, if their ports are still aligned. The other ship is moved and turned
+/// the last bit, all its modules together, so the two ports line up exactly, and given the speed and spin of this
+/// one, so the dock doesn't jolt them.
+fn dock_ships(
+    mut worlds: NonSendMut<PhysicsWorlds>,
+    mut ships: Query<(Entity, &InWorld, &mut ExtensionPorts)>,
+    mut visibilities: Query<&mut Visibility>,
+) {
+    let asked: Vec<(WorldId, DockingSensor)> = ships.iter_mut()
+        .filter(|(.., ports)| ports.dock)
+        .map(|(_, in_world, mut ports)| {
+            ports.dock = false;
+            (in_world.0, ports.sensor)
+        })
+        .collect();
+
+    for (id, sensor) in asked {
+        let DockingSensor::Aligned { own, other } = sensor else {
+            continue;
+        };
+        let Ok([(.., mut own_ports), (.., mut other_ports)]) = ships.get_many_mut([own.0, other.0]) else {
+            continue;
+        };
+        let (own_port, other_port) = (&mut own_ports.ports[own.1], &mut other_ports.ports[other.1]);
+        if !matches!((&own_port.state, &other_port.state), (PortState::Free, PortState::Free)) {
+            continue;
+        }
+        let world = worlds.get_mut(id);
+        let (Some(own_body), Some(other_body)) = (world.bodies.get(&own.0).cloned(), world.bodies.get(&other.0).cloned()) else {
+            continue;
+        };
+
+        // Where the other module goes, and how far it turns to get there
+        let (local, turn) = placement((own_port.side, own_port.at), (other_port.side, other_port.at));
+        let (target, target_angle, spin, dock_at) = {
+            let body = own_body.borrow();
+            (to_vec2(body.get_world_point(local)), body.get_angle() + turn, body.get_angular_velocity(), body.get_world_point(own_port.at))
+        };
+        let (from, from_angle) = {
+            let body = other_body.borrow();
+            (to_vec2(body.get_position()), body.get_angle())
+        };
+        let rotation = Vec2::from_angle(target_angle - from_angle);
+        let mut other_ship = world.docked(other.0);
+        other_ship.push(other.0);
+        for module in other_ship {
+            let Some(body) = world.bodies.get(&module) else {
+                continue;
+            };
+            let (position, angle) = {
+                let body = body.borrow();
+                (to_vec2(body.get_position()), body.get_angle())
+            };
+            let position = to_b2(target + rotation.rotate(position - from));
+            let velocity = own_body.borrow().get_linear_velocity_from_world_point(position);
+            let mut body = body.borrow_mut();
+            body.set_transform(position, angle + target_angle - from_angle);
+            body.set_linear_velocity(velocity);
+            body.set_angular_velocity(spin);
+        }
+        world.dock(own_body, other_body, dock_at);
+
+        own_port.state = PortState::Docked { module: other.0 };
+        other_port.state = PortState::Docked { module: own.0 };
+        // Only one of the two ports is drawn, as when a module is built on one
+        if let Ok(mut visibility) = visibilities.get_mut(other_port.sprite) {
+            *visibility = Visibility::Hidden;
+        }
+        let (own_title, other_title) = (own_port.name.title().to_lowercase(), other_port.name.title().to_lowercase());
+        info!("Docked the {own_title} port to the {other_title} port of another ship");
+    }
+}
+
+/// Blinks the free docking ports picked at a terminal, and shows the other free ones
+fn flash_ports(
+    time: Res<Time>,
+    flashed: Res<FlashedPorts>,
+    ships: Query<(Entity, &ExtensionPorts)>,
+    mut visibilities: Query<&mut Visibility>,
+) {
+    let off = (time.elapsed_secs() * FLASHES_PER_SECOND).fract() < 0.5;
+    for (module, ports) in &ships {
+        // A docked port is hidden or not by whether the other module's port is drawn, see build_ship_modules
+        for (index, port) in ports.ports.iter().enumerate().filter(|(_, port)| matches!(port.state, PortState::Free)) {
+            let hidden = off && flashed.0.contains(&(module, index));
+            if let Ok(mut visibility) = visibilities.get_mut(port.sprite) {
+                visibility.set_if_neq(if hidden { Visibility::Hidden } else { Visibility::Inherited });
+            }
         }
     }
 }
@@ -388,8 +623,13 @@ pub(crate) struct ShipModulesPlugin;
 
 impl Plugin for ShipModulesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, load_docking_ports)
-            .add_systems(Update, (build_ship_modules, place_blueprints).chain().before(physics::sync_bodies));
+        app.init_resource::<FlashedPorts>()
+            .add_systems(Startup, load_docking_ports)
+            .add_systems(
+                Update,
+                (build_ship_modules, scan_docking_ports, dock_ships, place_blueprints).chain().before(physics::sync_bodies),
+            )
+            .add_systems(Update, flash_ports.after(dock_ships));
     }
 }
 
@@ -406,5 +646,15 @@ mod tests {
         assert!(to_vec2(at).distance(Vec2::new(0., 0.8)) < 1e-5 && turn.abs() < 1e-5);
         let (at, turn) = placement((Side::South, B2vec2::new(0., -0.45)), claw);
         assert!(to_vec2(at).distance(Vec2::new(0., -0.8)) < 1e-5 && (turn.abs() - std::f32::consts::PI).abs() < 1e-5);
+    }
+
+    /// A port's name is its side, and which one on that side it is when it says
+    #[test]
+    fn reads_port_names() {
+        let north = PortName::from_rube("north").unwrap();
+        assert_eq!((north.side, north.title()), (Side::North, "North".to_owned()));
+        let south_alpha = PortName::from_rube("south_alpha").unwrap();
+        assert_eq!((south_alpha.side, south_alpha.title()), (Side::South, "South alpha".to_owned()));
+        assert!(PortName::from_rube("up").is_none());
     }
 }

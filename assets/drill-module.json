@@ -1,0 +1,168 @@
+
+{
+	"allowSleep" : true,
+	"autoClearForces" : true,
+	"body" : 
+	[
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"fixture" : 
+			[
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : 0,
+							"y" : -0.4529961645603180
+						},
+						"radius" : 0.02466397546231747
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "extension_port",
+							"string" : "south"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "extension_port_south_fixture"
+				},
+				
+				{
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "drill_module_fixture",
+					"polygon" : 
+					{
+						"vertices" : 
+						{
+							"x" : 
+							[
+								0.4016922414302826,
+								0.4016922414302826,
+								0.1492921411991119,
+								-0.1492921411991119,
+								-0.4016922414302826,
+								-0.4016922414302826
+							],
+							"y" : 
+							[
+								-0.4259966313838959,
+								-0.02408252283930779,
+								0.4259966313838959,
+								0.4259966313838959,
+								-0.02408252283930779,
+								-0.4259966313838959
+							]
+						}
+					}
+				}
+			],
+			"linearVelocity" : 0,
+			"massData-I" : 0.05682450532913208,
+			"massData-center" : 
+			{
+				"x" : 9.900963604536628e-09,
+				"y" : -0.05624397844076157
+			},
+			"massData-mass" : 0.5727891921997070,
+			"name" : "drill_module_body",
+			"position" : 0,
+			"type" : 2
+		}
+	],
+	"collisionbitplanes" : 
+	{
+		"names" : 
+		[
+			"bitplane1",
+			"bitplane2",
+			"bitplane3",
+			"bitplane4",
+			"bitplane5",
+			"bitplane6",
+			"bitplane7",
+			"bitplane8",
+			"bitplane9",
+			"bitplane10",
+			"bitplane11",
+			"bitplane12",
+			"bitplane13",
+			"bitplane14",
+			"bitplane15",
+			"bitplane16",
+			"bitplane17",
+			"bitplane18",
+			"bitplane19",
+			"bitplane20",
+			"bitplane21",
+			"bitplane22",
+			"bitplane23",
+			"bitplane24",
+			"bitplane25",
+			"bitplane26",
+			"bitplane27",
+			"bitplane28",
+			"bitplane29",
+			"bitplane30",
+			"bitplane31",
+			"bitplane32"
+		]
+	},
+	"continuousPhysics" : true,
+	"gravity" : 
+	{
+		"x" : 0,
+		"y" : -10
+	},
+	"image" : 
+	[
+		
+		{
+			"aspectScale" : 1,
+			"body" : -1,
+			"center" : 0,
+			"corners" : 
+			{
+				"x" : [ -0.4, 0.4, 0.4, -0.4 ],
+				"y" : 
+				[
+					-0.4250000119209290,
+					-0.4250000119209290,
+					0.4250000119209290,
+					0.4250000119209290
+				]
+			},
+			"file" : "1x/drill-module.png",
+			"filter" : 0,
+			"glDrawElements" : [ 0, 1, 2, 2, 3, 0 ],
+			"glTexCoordPointer" : [ 0.0, 0.0, 1, 0.0, 1, 1, 0.0, 1 ],
+			"glVertexPointer" : 
+			[
+				-0.4,
+				-0.4250000119209290,
+				0.4,
+				-0.4250000119209290,
+				0.4,
+				0.4250000119209290,
+				-0.4,
+				0.4250000119209290
+			],
+			"name" : "image0",
+			"opacity" : 0.5,
+			"scale" : 0.85
+		}
+	],
+	"positionIterations" : 3,
+	"stepsPerSecond" : 60.0,
+	"subStepping" : false,
+	"velocityIterations" : 8,
+	"warmStarting" : true
+}

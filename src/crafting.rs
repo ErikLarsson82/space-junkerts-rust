@@ -17,7 +17,7 @@ pub(crate) enum Recipe {
     Emp,
     Battery,
     Claw,
-    CargoModuleSchematic,
+    WideFrameModuleSchematic,
 }
 
 impl Recipe {
@@ -29,7 +29,7 @@ impl Recipe {
             Recipe::Emp => Equipment::Emp,
             Recipe::Battery => Equipment::Battery,
             Recipe::Claw => Equipment::Claw,
-            Recipe::CargoModuleSchematic => Equipment::Schematic,
+            Recipe::WideFrameModuleSchematic => Equipment::Schematic,
         }
     }
 
@@ -44,7 +44,7 @@ impl Recipe {
             Recipe::Battery => &[(Metal, 1), (ElectronicCircuit, 1), (Ice, 2)],
             Recipe::Claw => &[(Metal, 2)],
             // The construction site it places then takes the materials for the module itself, see construction.rs
-            Recipe::CargoModuleSchematic => &[(ElectronicCircuit, 1)],
+            Recipe::WideFrameModuleSchematic => &[(ElectronicCircuit, 1)],
         }
     }
 
