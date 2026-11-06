@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use bevy::{prelude::*, ui::widget::NodeImageMode};
+use bevy::{ecs::system::SystemParam, prelude::*, ui::widget::NodeImageMode};
 use bevy_tui_texture::{
     Font as TerminalFont, Fonts,
     prelude::{TerminalPlugin, TerminalSystemSet, Tui, TuiRequest},
@@ -22,6 +22,7 @@ use crate::{
     derelict::Derelict,
     drill_station::DrillStation,
     effects::Gain,
+    generator::{Generator, GeneratorPhase},
     enemy::DistressCall,
     interact::{BatteryCharge, Interactable, ON_BOARD_CAPACITY},
     inventory::{CargoInventory, equipment_name},
@@ -38,8 +39,8 @@ const FONT_PX: u32 = 24;
 // How fast charge moves from an astronaut's battery to an on-board battery, in charge per second. The other way it
 // charges to full in FULL_CHARGE_SECONDS.
 const CHARGE_RATE: f32 = 10.;
-// While an astronaut works the Recharge astronauts screen, the astronauts this close to it charge from the on-board
-// battery, in meters. The circle shows how far it reaches.
+// While an astronaut works the Recharge astronauts screen, the astronauts outside this close to the middle of the
+// module charge from its on-board battery, in meters. The circle shows how far it reaches.
 const RECHARGE_RADIUS: f32 = 2.;
 // An astronaut's battery charges to full from an on-board battery in this long, however much it needs, see FullCharge
 const FULL_CHARGE_SECONDS: f32 = 1.5;
@@ -69,8 +70,12 @@ enum Menu {
     BuildSpacecraft,
     /// What the spacecraft still needs, and travelling away in it once it has it all
     SpaceTravel,
-    /// Recharges the batteries of the astronauts round the one working the terminal, from the on-board battery, for as
-    /// long as it is open, see recharge_astronauts. Has no entries, back stops it.
+    /// Starts and stops the generator of the module the terminal is in, and shows how far along it is, see generator.rs
+    Generator,
+    /// Only says the astronaut is handcranking. Has no entries, back stops it.
+    Handcrank,
+    /// Recharges the batteries of the astronauts outside round the module the terminal is in, from its on-board battery,
+    /// for as long as it is open, see recharge_astronauts. Has no entries, back stops it.
     Recharge,
 }
 
@@ -111,6 +116,8 @@ enum Task {
     DistressCall,
     /// Switches the drill station the terminal is in on or off, see drill_station.rs
     ToggleDrillStation,
+    /// Starts the generator of the module the terminal is in when true, and stops it when false, see generator.rs
+    RunGenerator(bool),
     /// Builds a part of the spacecraft, with what the module stores
     Build(SpacecraftPart),
     /// Travels away in the spacecraft, which shows the victory
@@ -149,16 +156,29 @@ enum ModuleKind {
     DrillStation(bool),
     /// Only pilots the ship
     ShipAlpha,
-    /// Everything else, as in a cargo module, or a terminal in no module
-    Other,
+    /// Everything else, as in a cargo module, or a terminal in no module. With whether its generator is running, when
+    /// it has one.
+    Other(Option<bool>),
 }
 
-impl ModuleKind {
-    fn of(drill_station: Option<&DrillStation>, ship_alpha: bool) -> Self {
-        match drill_station {
-            Some(station) => ModuleKind::DrillStation(station.on),
-            None if ship_alpha => ModuleKind::ShipAlpha,
-            None => ModuleKind::Other,
+/// The machines of the ship modules, which decide what the terminals in them can do
+#[derive(SystemParam)]
+struct Machines<'w, 's> {
+    drill_stations: Query<'w, 's, &'static mut DrillStation>,
+    generators: Query<'w, 's, &'static mut Generator>,
+    ship_alphas: Query<'w, 's, (), With<ShipAlpha>>,
+}
+
+impl Machines<'_, '_> {
+    /// The kind of the ship module a terminal is in, if it is in one
+    fn kind(&self, module: Option<Entity>) -> ModuleKind {
+        let Some(module) = module else {
+            return ModuleKind::Other(None);
+        };
+        match self.drill_stations.get(module) {
+            Ok(station) => ModuleKind::DrillStation(station.on),
+            Err(_) if self.ship_alphas.contains(module) => ModuleKind::ShipAlpha,
+            Err(_) => ModuleKind::Other(self.generators.get(module).ok().map(|generator| generator.running)),
         }
     }
 }
@@ -189,8 +209,21 @@ impl Menu {
                     vec![(toggle.to_owned(), Command::Do(Task::ToggleDrillStation))]
                 }
                 ModuleKind::ShipAlpha => vec![("Pilot ship".to_owned(), Command::Open(Menu::Pilot))],
-                ModuleKind::Other => entries().collect(),
+                ModuleKind::Other(_) => entries().collect(),
             },
+            // Only what it can do now can be chosen
+            Menu::Generator => {
+                let running = match module {
+                    ModuleKind::Other(running) => running,
+                    _ => None,
+                };
+                let can = |can: bool, task: Task| if can { Command::Do(task) } else { Command::Disabled };
+                vec![
+                    ("Start generator".to_owned(), can(running == Some(false), Task::RunGenerator(true))),
+                    ("Stop generator".to_owned(), can(running == Some(true), Task::RunGenerator(false))),
+                    ("Handcrank".to_owned(), Command::Open(Menu::Handcrank)),
+                ]
+            }
             // A part that is built can't be built again
             Menu::BuildSpacecraft => SpacecraftPart::ALL.iter()
                 .map(|&part| match spacecraft.has(part) {
@@ -218,6 +251,7 @@ impl Menu {
                 ("Build spacecraft", Command::Open(Menu::BuildSpacecraft)),
                 ("Space travel", Command::Open(Menu::SpaceTravel)),
                 ("Recharge astronauts", Command::Open(Menu::Recharge)),
+                ("Generator", Command::Open(Menu::Generator)),
                 ("Camera", Command::Open(Menu::Camera)),
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
                 ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
@@ -231,6 +265,7 @@ impl Menu {
                 ("Build spacecraft", Command::Open(Menu::BuildSpacecraft)),
                 ("Space travel", Command::Open(Menu::SpaceTravel)),
                 ("Recharge astronauts", Command::Open(Menu::Recharge)),
+                ("Generator", Command::Open(Menu::Generator)),
                 ("Camera", Command::Open(Menu::Camera)),
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
                 ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
@@ -264,7 +299,9 @@ impl Menu {
             | Menu::Pilot
             | Menu::BuildSpacecraft
             | Menu::SpaceTravel
-            | Menu::Recharge => &[],
+            | Menu::Recharge
+            | Menu::Generator
+            | Menu::Handcrank => &[],
         }
     }
 }
@@ -421,8 +458,7 @@ fn choose_in_terminals(
     sandbox: Res<Sandbox>,
     free: Res<FreeMode>,
     mut distress_calls: MessageWriter<DistressCall>,
-    mut drill_stations: Query<&mut DrillStation>,
-    ship_alphas: Query<(), With<ShipAlpha>>,
+    mut machines: Machines,
     mut spacecraft: ResMut<Spacecraft>,
     mut victories: MessageWriter<Victory>,
 ) {
@@ -438,8 +474,7 @@ fn choose_in_terminals(
             }
             continue;
         }
-        let drill_station = screen.module.and_then(|module| drill_stations.get(module).ok());
-        let module = ModuleKind::of(drill_station, screen.module.is_some_and(|module| ship_alphas.contains(module)));
+        let module = machines.kind(screen.module);
         // The other modules are tethered to it, so the modules are looked up as the player isn't one of them
         let ice_in = |entity| modules.get(entity).ok().map(|(stored, ..)| stored.count(RawMaterial::Ice));
         let fuel = Fuel::new(screen.module.map_or(0, |module| spacecraft::tethered_ice(&worlds, module, ice_in)), free.0);
@@ -460,9 +495,16 @@ fn choose_in_terminals(
         }
         // A drill station has no storage, so it is done before that is looked for
         if let Task::ToggleDrillStation = task {
-            if let Some(mut station) = screen.module.and_then(|module| drill_stations.get_mut(module).ok()) {
+            if let Some(mut station) = screen.module.and_then(|module| machines.drill_stations.get_mut(module).ok()) {
                 station.on = !station.on;
                 screen.message = Some(if station.on { "Drill station on." } else { "Drill station off." }.into());
+            }
+            continue;
+        }
+        if let Task::RunGenerator(run) = task {
+            if let Some(mut generator) = screen.module.and_then(|module| machines.generators.get_mut(module).ok()) {
+                generator.running = run;
+                screen.message = Some(if run { "Generator started." } else { "Generator stopped." }.into());
             }
             continue;
         }
@@ -508,7 +550,9 @@ fn choose_in_terminals(
                 victories.write(Victory);
                 "The spacecraft travels!".into()
             }
-            Task::View(_) | Task::DistressCall | Task::ToggleDrillStation => unreachable!("handled above"),
+            Task::View(_) | Task::DistressCall | Task::ToggleDrillStation | Task::RunGenerator(_) => {
+                unreachable!("handled above")
+            }
         });
     }
 }
@@ -678,8 +722,7 @@ fn draw_terminals(
     main_view: Res<MainView>,
     sandbox: Res<Sandbox>,
     free: Res<FreeMode>,
-    drill_stations: Query<&DrillStation>,
-    ship_alphas: Query<(), With<ShipAlpha>>,
+    machines: Machines,
     spacecraft: Res<Spacecraft>,
 ) {
     let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
@@ -703,18 +746,25 @@ fn draw_terminals(
                 draw_inventory(tui, "Ship module inventory", stored);
             }
             Menu::Pilot => draw_pilot(tui, screen.module.is_some(), controller_input.ship_thrust > 0.),
+            Menu::Handcrank => draw_handcrank(tui),
             Menu::Recharge => {
                 let charge = on_board.iter().find(|(battery_world, _)| battery_world.0 == in_world.0);
                 draw_recharge(tui, charge.map(|(_, charge)| charge.0));
             }
             _ => {
                 let stored = screen.module.and_then(|module| storages.get(module).ok());
-                let drill_station = screen.module.and_then(|module| drill_stations.get(module).ok());
-                let module = ModuleKind::of(drill_station, screen.module.is_some_and(|module| ship_alphas.contains(module)));
+                let module = machines.kind(screen.module);
                 let fuel = Fuel::new(screen.module.map_or(0, |module| spacecraft::tethered_ice(&worlds, module, ice_in)), free.0);
                 let entries = screen.menu.current_entries(sandbox.0, &views, module, &spacecraft, fuel);
-                let travel = (screen.menu == Menu::SpaceTravel).then_some((&*spacecraft, fuel));
-                draw_terminal(screen, tui, player, &batteries, stored, upgrades, &entries, sandbox.0, free.0, travel);
+                let details = match screen.menu {
+                    Menu::SpaceTravel => Some(requirements(&spacecraft, fuel)),
+                    // The same ice as for the spacecraft's fuel
+                    Menu::Generator => screen.module
+                        .and_then(|module| machines.generators.get(module).ok())
+                        .map(|generator| generator_status(generator, fuel.ice)),
+                    _ => None,
+                };
+                draw_terminal(screen, tui, player, &batteries, stored, upgrades, &entries, sandbox.0, free.0, details);
             }
         }
     }
@@ -810,8 +860,8 @@ fn draw_terminal(
     entries: &[(String, Command)],
     sandbox: bool,
     free: bool,
-    // What the spacecraft has and needs, on the Space travel menu, with the ice for fuel
-    travel: Option<(&Spacecraft, Fuel)>,
+    // What goes under the menu when nothing selected in it has anything to show there
+    details: Option<Paragraph<'static>>,
 ) {
     let lines: Vec<Line> = entries.iter().enumerate()
         .map(|(index, (name, command))| {
@@ -834,7 +884,6 @@ fn draw_terminal(
         Some((_, Command::Do(Task::Build(part)))) => {
             Some(needs(if free { "Needs, free in free mode" } else { "Needs" }, part.cost(), stored))
         }
-        _ if let Some((spacecraft, fuel)) = travel => Some(requirements(spacecraft, fuel)),
         Some((_, Command::Do(Task::Upgrade(upgrade)))) => {
             let (level, max) = (upgrades.level(*upgrade), upgrade.max_level());
             Some(if level >= max {
@@ -850,7 +899,8 @@ fn draw_terminal(
             })
         }
         _ => None,
-    };
+    }
+    .or(details);
     let message = screen.message.clone();
 
     tui.draw(|frame| {
@@ -861,6 +911,7 @@ fn draw_terminal(
             Menu::BuildSpacecraft => "Build spacecraft",
             Menu::SpaceTravel => "Space travel",
             Menu::Recharge => "Recharge astronauts",
+            Menu::Generator => "Generator",
             _ => "Terminal",
         };
         let menu = Paragraph::new(lines).block(Block::bordered().title(title));
@@ -891,6 +942,44 @@ fn draw_terminal(
 }
 
 /// A line for each raw material something costs, with how many the ship module has. Red where it has too few.
+/// Whether the generator runs, the ice there is for it, and how far along it is with the ice it is on
+fn generator_status(generator: &Generator, ice: u32) -> Paragraph<'static> {
+    // Running with no ice to run on is stalled
+    let running = match (generator.running, generator.phase) {
+        (false, _) => Line::from("Stopped".red()),
+        (true, GeneratorPhase::Empty) => Line::from(vec!["Running - ".white(), "Stalled".yellow()]),
+        (true, _) => Line::from("Running".green()),
+    };
+    let (doing, progress) = match generator.phase {
+        GeneratorPhase::Empty if !generator.running => ("Idle", None),
+        GeneratorPhase::Empty => ("Waiting for ice", None),
+        GeneratorPhase::Oxidizing(done) => ("Oxidizing ice into fuel", Some(done)),
+        GeneratorPhase::Burning(left) => ("Burning fuel", Some(left)),
+    };
+    let mut lines = vec![running, Line::from(format!("Ice in storage: {ice}")), Line::from(doing)];
+    if let Some(progress) = progress {
+        lines.push(Line::from(progress_bar(progress)));
+    }
+    Paragraph::new(lines).block(Block::bordered().title("Status"))
+}
+
+/// A bar of characters, `full` of the way filled, from 0 to 1
+fn progress_bar(full: f32) -> String {
+    const WIDTH: usize = 20;
+    let filled = ((full.clamp(0., 1.) * WIDTH as f32).round() as usize).min(WIDTH);
+    format!("[{}{}]", "=".repeat(filled), " ".repeat(WIDTH - filled))
+}
+
+/// The Handcrank screen, which only says what the astronaut is doing
+fn draw_handcrank(mut tui: Mut<Tui>) {
+    tui.draw(|frame| {
+        let block = Block::bordered().title("Handcrank");
+        let inside = block.inner(frame.area());
+        frame.render_widget(block, frame.area());
+        frame.render_widget(Paragraph::new("Handcranking..."), inside);
+    });
+}
+
 /// A line for each thing the spacecraft needs to travel, green when it has it and red when it doesn't
 fn requirements(spacecraft: &Spacecraft, fuel: Fuel) -> Paragraph<'static> {
     let line = |text: String, met: bool| if met { Line::from(text).green() } else { Line::from(text).red() };
@@ -928,7 +1017,7 @@ fn draw_recharge(mut tui: Mut<Tui>, on_board: Option<u32>) {
             return;
         };
         let [text_area, gauge_area] = Layout::vertical([Constraint::Length(3), Constraint::Length(3)]).areas(inside);
-        let text = if charge == 0 { "The on-board battery is empty." } else { "Charging the astronauts in the circle." };
+        let text = if charge == 0 { "The on-board battery is empty." } else { "Charging astronauts round the module." };
         frame.render_widget(Paragraph::new(vec![Line::from(text), Line::from("Back stops charging.")]), text_area);
         frame.render_widget(battery_gauge("On-board battery", charge, ON_BOARD_CAPACITY), gauge_area);
     });
@@ -959,27 +1048,33 @@ impl FullCharge {
     }
 }
 
-/// While an astronaut works the Recharge astronauts screen of a terminal with power, every astronaut within
-/// RECHARGE_RADIUS of it, itself too, charges to full from the on-board battery of the module it is in, see
-/// FullCharge. A circle shows how far it reaches.
+/// While an astronaut works the Recharge astronauts screen of a terminal with power, every astronaut outside within
+/// RECHARGE_RADIUS of the middle of the module charges to full from the module's on-board battery, see FullCharge. The
+/// on-board battery is inside, where the astronaut working the terminal is. A circle round the module shows how far it
+/// reaches.
 fn recharge_astronauts(
     time: Res<Time>,
     // The astronauts charging, from when they came within reach
     mut charging: Local<HashMap<Entity, FullCharge>>,
     mut players: Query<(Entity, &TerminalScreen, &InWorld, &Transform, &mut Player)>,
+    modules: Query<(&InWorld, &Transform), Without<Player>>,
     mut batteries: Query<(&InWorld, &mut BatteryCharge)>,
     powered: Query<(), With<Powered>>,
     mut gizmos: Gizmos,
 ) {
     let reach = RECHARGE_RADIUS * PIXELS_PER_METER;
-    let operators: Vec<(WorldId, Vec2)> = players.iter()
+    // The world the on-board battery is in, and the world the module is in and where in it
+    let operators: Vec<(WorldId, WorldId, Vec2)> = players.iter()
         .filter(|(_, screen, ..)| screen.open && screen.menu == Menu::Recharge && !screen.shows_power_off(&powered))
-        .map(|(_, _, in_world, transform, _)| (in_world.0, transform.translation.truncate()))
+        .filter_map(|(_, screen, in_world, ..)| {
+            let (module_world, module) = modules.get(screen.module?).ok()?;
+            Some((in_world.0, module_world.0, module.translation.truncate()))
+        })
         .collect();
     let mut in_reach = Vec::new();
-    for (world, center) in operators {
+    for (inside, world, center) in operators {
         gizmos.circle_2d(center, reach, RECHARGE_COLOR);
-        let Some((_, mut battery)) = batteries.iter_mut().find(|(battery_world, _)| battery_world.0 == world) else {
+        let Some((_, mut battery)) = batteries.iter_mut().find(|(battery_world, _)| battery_world.0 == inside) else {
             continue;
         };
         for (entity, _, in_world, transform, mut player) in &mut players {

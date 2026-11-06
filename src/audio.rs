@@ -4,9 +4,10 @@
 //! gone. The sound effects play when an astronaut goes through a hatch, opens a screen at a
 //! panel, takes equipment from a cargo spot, hits something, or is stunned, and when an enemy ship turns hostile
 //! or shoots, when an astronaut fires the auto rifle, and when a bullet hits an enemy ship. Every running drill, an
-//! astronaut's or a drill station's, plays a loop.
+//! astronaut's or a drill station's, plays a loop. A generator boots when it gets going and shuts down when it
+//! stops or stalls.
 //! Everything here listens to what other systems have done: MainView, InWorld, TerminalScreen, the hit log,
-//! Stunned, PickedUp, Hostile, BurstFired, RifleFired, BulletHit, DrillProgress and DrillStation.
+//! Stunned, PickedUp, Hostile, BurstFired, RifleFired, BulletHit, DrillProgress, DrillStation and Generator.
 
 use std::collections::{HashMap, HashSet};
 
@@ -18,6 +19,7 @@ use crate::{
     drill_station::DrillStation,
     effects::Gain,
     enemy::{BurstFired, EnemyShip, Hostile},
+    generator::Generator,
     inventory::PickedUp,
     physics::{self, InWorld, PhysicsWorlds, WorldId, prefab_mass},
     player::{ASTRONAUT_PATH, Equipment, Player},
@@ -47,6 +49,8 @@ const BURST_PATH: &str = "sfx/mech-autocannon-burst.wav";
 // One of them at random for each shot
 const RIFLE_PATH: &str = "sfx/blaster-rifle-suppressed-1.wav";
 const ENEMY_HIT_PATH: &str = "sfx/blaster-rifle-suppressed-2.wav";
+const BOOT_PATH: &str = "sfx/computer-boot.wav";
+const SHUTDOWN_PATH: &str = "sfx/computer-shutdown.wav";
 
 // The music plays this long from the start, and then fades out over MUSIC_FADE_SECONDS
 const INTRO_SECONDS: f32 = 10.;
@@ -117,6 +121,8 @@ struct Sounds {
     burst: Handle<AudioSource>,
     rifle: Handle<AudioSource>,
     enemy_hit: Handle<AudioSource>,
+    boot: Handle<AudioSource>,
+    shutdown: Handle<AudioSource>,
 }
 
 /// The mass of an astronaut, in kg, to tell how hard a hit was for her
@@ -152,6 +158,8 @@ fn start_audio(mut commands: Commands, asset_server: Res<AssetServer>) {
         burst: asset_server.load(BURST_PATH),
         rifle: asset_server.load(RIFLE_PATH),
         enemy_hit: asset_server.load(ENEMY_HIT_PATH),
+        boot: asset_server.load(BOOT_PATH),
+        shutdown: asset_server.load(SHUTDOWN_PATH),
     });
     commands.insert_resource(AstronautMass(prefab_mass(ASTRONAUT_PATH)));
 }
@@ -217,6 +225,23 @@ fn fade_ambience(
 fn play_airlock(mut commands: Commands, sounds: Res<Sounds>, players: Query<Ref<InWorld>, With<Player>>) {
     if players.iter().any(|in_world| in_world.is_changed() && !in_world.is_added()) {
         play(&mut commands, &sounds.airlock, 0.2);
+    }
+}
+
+/// A boot when a generator gets going, started with ice, and a shutdown when it stops or stalls
+fn play_generators(
+    mut commands: Commands,
+    sounds: Res<Sounds>,
+    // The generators that were active last frame
+    mut was_active: Local<HashSet<Entity>>,
+    generators: Query<(Entity, &Generator)>,
+) {
+    for (module, generator) in &generators {
+        if generator.active() && was_active.insert(module) {
+            play(&mut commands, &sounds.boot, 1.);
+        } else if !generator.active() && was_active.remove(&module) {
+            play(&mut commands, &sounds.shutdown, 1.);
+        }
     }
 }
 
@@ -401,6 +426,6 @@ impl Plugin for AudioPlugin {
             .add_observer(play_gain)
             // Right after the step, while its hits are there
             .add_systems(FixedUpdate, play_impacts.after(physics::step_physics))
-            .add_systems(Update, (fade_music, fade_ambience, play_airlock, play_typing, play_pick_up, play_bursts, play_rifle, play_enemy_hits, play_victory, play_drills));
+            .add_systems(Update, (fade_music, fade_ambience, play_airlock, play_typing, play_pick_up, play_bursts, play_rifle, play_enemy_hits, play_victory, play_drills, play_generators));
     }
 }

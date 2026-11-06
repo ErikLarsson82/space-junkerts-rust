@@ -6,6 +6,7 @@ use box2d_rs::b2_math::B2vec2;
 use crate::{
     derelict::{Derelict, ModuleArt},
     drill_station::DrillStation,
+    generator::Generator,
     Sandbox,
     power::{UsesPower, spawn_power_indicator},
     claw::{CLAW_MODULE_PATH, ClawModule},
@@ -73,7 +74,7 @@ pub(crate) struct ShipAlpha;
 
 /// A ship module that stores raw materials
 #[derive(Component)]
-#[require(RawStorage = RawStorage::new(CARGO_MODULE_CAPACITY), UsesPower)]
+#[require(RawStorage = RawStorage::new(CARGO_MODULE_CAPACITY), UsesPower, Generator)]
 pub(crate) struct CargoModule;
 
 /// The smallest unit things are made of, floating about as a body of its own
@@ -285,14 +286,14 @@ pub(crate) fn spawn_player(
     Some(player)
 }
 
-/// In sandbox mode, I drops a new cargo module, with an interior of its own, at a random place in deep space
+/// In sandbox mode, M drops a new cargo module, with an interior of its own, at a random place in deep space
 fn spawn_cargo_module(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     keys: Res<ButtonInput<KeyCode>>,
     mut worlds: NonSendMut<PhysicsWorlds>,
 ) {
-    if !keys.just_pressed(KeyCode::KeyI) {
+    if !keys.just_pressed(KeyCode::KeyM) {
         return;
     }
 

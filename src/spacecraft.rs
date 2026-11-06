@@ -86,9 +86,15 @@ impl Fuel {
 #[derive(Message)]
 pub(crate) struct Victory;
 
-/// The ice for fuel: what `module` stores, and what every module tethered to it stores, tether by tether, as power
-/// goes along them. `ice_in` gives the ice an entity stores, or None for anything that isn't a ship module.
+/// The ice for fuel: what `module` stores, and what every module tethered to it stores. `ice_in` gives the ice an
+/// entity stores, or None for anything that isn't a ship module.
 pub(crate) fn tethered_ice(worlds: &PhysicsWorlds, module: Entity, ice_in: impl Fn(Entity) -> Option<u32>) -> u32 {
+    tethered_to(worlds, module).into_iter().filter_map(ice_in).sum()
+}
+
+/// `module` first, and then everything tethered to it, tether by tether, as power goes along them. Through anything
+/// tethered, as an astronaut holding two tethers, so it can be more than ship modules.
+pub(crate) fn tethered_to(worlds: &PhysicsWorlds, module: Entity) -> Vec<Entity> {
     let mut tethers: HashMap<Entity, Vec<Entity>> = HashMap::new();
     for world in worlds.worlds.values() {
         for link in world.links.iter().filter(|link| link.kind == LinkKind::Tether) {
@@ -100,18 +106,17 @@ pub(crate) fn tethered_ice(worlds: &PhysicsWorlds, module: Entity, ice_in: impl 
         }
     }
 
-    // Through anything tethered, as an astronaut holding two tethers, but only ship modules count
     let mut queue = VecDeque::from([module]);
     let mut seen = HashSet::new();
-    let mut ice = 0;
+    let mut found = Vec::new();
     while let Some(entity) = queue.pop_front() {
         if !seen.insert(entity) {
             continue;
         }
-        ice += ice_in(entity).unwrap_or(0);
+        found.push(entity);
         queue.extend(tethers.get(&entity).into_iter().flatten());
     }
-    ice
+    found
 }
 
 /// The victory text, gone after VICTORY_SECONDS

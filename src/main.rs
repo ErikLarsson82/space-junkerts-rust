@@ -12,6 +12,7 @@ mod dash;
 mod derelict;
 mod drill_station;
 mod effects;
+mod generator;
 mod enemy;
 mod interact;
 mod inventory;
@@ -154,6 +155,7 @@ fn main() {
                 spacecraft::SpacecraftPlugin,
                 particles::ParticlesPlugin,
                 battery_indicator::BatteryIndicatorPlugin,
+                generator::GeneratorPlugin,
             )
         )
         .add_systems(Startup, spawn_hud)
