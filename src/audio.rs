@@ -5,15 +5,17 @@
 //! panel, takes equipment from a cargo spot, hits something, or is stunned, and when an enemy ship turns hostile
 //! or shoots, when an astronaut fires the auto rifle, and when a bullet hits an enemy ship. Every running drill, an
 //! astronaut's or a drill station's, plays a loop. A generator boots when it gets going and shuts down when it
-//! stops or stalls.
+//! stops or stalls. A lost signal plays when an astronaut's battery indicator blinks empty.
 //! Everything here listens to what other systems have done: MainView, InWorld, TerminalScreen, the hit log,
-//! Stunned, PickedUp, Hostile, BurstFired, RifleFired, BulletHit, DrillProgress, DrillStation and Generator.
+//! Stunned, PickedUp, Hostile, BurstFired, RifleFired, BulletHit, DrillProgress, DrillStation, Generator and
+//! BatteryBlinked.
 
 use std::collections::{HashMap, HashSet};
 
 use bevy::{audio::Volume, prelude::*};
 
 use crate::{
+    battery_indicator::BatteryBlinked,
     bullets::{BulletHit, RifleFired},
     camera::MainView,
     drill_station::DrillStation,
@@ -245,6 +247,13 @@ fn play_generators(
     }
 }
 
+/// A lost signal when a player's battery indicator blinks empty, which it doesn't do again while it is blinking
+fn play_battery_empty(mut commands: Commands, sounds: Res<Sounds>, mut blinked: MessageReader<BatteryBlinked>) {
+    for _ in blinked.read() {
+        play(&mut commands, &sounds.signal_lost, 1.);
+    }
+}
+
 /// Typing, once, when a player's screen opens at a panel, or a lost signal when its module has no power
 fn play_typing(
     mut commands: Commands,
@@ -426,6 +435,6 @@ impl Plugin for AudioPlugin {
             .add_observer(play_gain)
             // Right after the step, while its hits are there
             .add_systems(FixedUpdate, play_impacts.after(physics::step_physics))
-            .add_systems(Update, (fade_music, fade_ambience, play_airlock, play_typing, play_pick_up, play_bursts, play_rifle, play_enemy_hits, play_victory, play_drills, play_generators));
+            .add_systems(Update, (fade_music, fade_ambience, play_airlock, play_typing, play_pick_up, play_bursts, play_rifle, play_enemy_hits, play_victory, play_drills, play_generators, play_battery_empty));
     }
 }

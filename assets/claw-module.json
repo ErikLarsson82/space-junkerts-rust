@@ -17,23 +17,22 @@
 					{
 						"center" : 
 						{
-							"x" : -0.2450014948844910,
-							"y" : -0.2360106110572815
+							"x" : 0,
+							"y" : -0.3549078404903412
 						},
-						"radius" : 0.02261042408645153
+						"radius" : 0.02466397546231747
 					},
 					"customProperties" : 
 					[
 						
 						{
-							"bool" : true,
-							"name" : "power_indicator"
+							"name" : "extension_port",
+							"string" : "south"
 						}
 					],
 					"density" : 1,
 					"friction" : 0.2,
-					"name" : "power_symbol",
-					"sensor" : true
+					"name" : "extension_port_south_fixture"
 				},
 				
 				{
@@ -140,16 +139,40 @@
 							]
 						}
 					}
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : -0.2450014948844910,
+							"y" : -0.2360106110572815
+						},
+						"radius" : 0.02261042408645153
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"bool" : true,
+							"name" : "power_indicator"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "power_symbol",
+					"sensor" : true
 				}
 			],
 			"linearVelocity" : 0,
-			"massData-I" : 0.03083563596010208,
+			"massData-I" : 0.03107693605124950,
 			"massData-center" : 
 			{
-				"x" : -0.001158301485702395,
-				"y" : -0.1795417517423630
+				"x" : -0.001151820761151612,
+				"y" : -0.1805228888988495
 			},
-			"massData-mass" : 0.3396681845188141,
+			"massData-mass" : 0.3415792584419250,
 			"name" : "claw_body",
 			"position" : 0,
 			"type" : 2

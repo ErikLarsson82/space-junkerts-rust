@@ -13,14 +13,14 @@ use box2d_rs::{
 };
 use serde_json::Value;
 
-use crate::interact::Action;
+use crate::{interact::Action, ship_modules::Side};
 
 use super::{
     debug::{DebugDrawBuffer, attach_debug_draw},
     hits::{HitLog, attach_hit_log},
     rube::{
-        RubeAction, RubeImage, create_body, interactables_json, json_custom_bool, json_f32, json_vec2, load_json,
-        power_indicators_json, prefab_body_json, rube_derelict_image, rube_image,
+        RubeAction, RubeImage, add_docking_port, create_body, extension_ports, interactables_json, json_custom_bool,
+        json_f32, json_vec2, load_json, power_indicators_json, prefab_body_json, rube_derelict_image, rube_image,
     },
     to_b2, to_vec2,
 };
@@ -125,6 +125,8 @@ pub(crate) struct Prefab {
     pub(crate) power_indicators: Vec<B2vec2>,
     /// The art to draw the body with while it is derelict, if it has some
     pub(crate) derelict_image: Option<RubeImage>,
+    /// Its docking ports, by the side they are on, relative to the body. Each has a sensor on the body.
+    pub(crate) extension_ports: Vec<(Side, B2vec2)>,
 }
 
 /// A joint that keeps an entity's body holding on to another body
@@ -140,6 +142,16 @@ pub(crate) enum LinkKind {
     Weld,
     /// A rope, slack until it is stretched to its length. Carries power, see power.rs.
     Tether,
+    /// Two ship modules made one ship: rigid as a weld, and carries power and shares storage as a tether. See
+    /// ship_modules.rs.
+    Dock,
+}
+
+impl LinkKind {
+    /// Power goes along it, and what it joins counts as tethered together
+    pub(crate) fn carries_power(self) -> bool {
+        matches!(self, LinkKind::Tether | LinkKind::Dock)
+    }
 }
 
 /// A joint the players made between two bodies
@@ -376,12 +388,23 @@ impl PhysicsWorld {
     /// Joins two bodies rigidly the way they are now, at a point in world meters. `angle` is how the weld is turned,
     /// and `mark` the sprite that shows it, which follows it about. Must not be called during a step.
     pub(crate) fn weld(&mut self, a: BodyPtr<UserData>, b: BodyPtr<UserData>, at: B2vec2, angle: f32, mark: Option<Entity>) {
+        self.join_rigidly(LinkKind::Weld, a, b, at, angle, mark);
+    }
+
+    /// Docks two ship modules together the way they are now, at a point in world meters, see LinkKind::Dock.
+    /// Must not be called during a step.
+    pub(crate) fn dock(&mut self, a: BodyPtr<UserData>, b: BodyPtr<UserData>, at: B2vec2) {
+        let angle = a.borrow().get_angle();
+        self.join_rigidly(LinkKind::Dock, a, b, at, angle, None);
+    }
+
+    fn join_rigidly(&mut self, kind: LinkKind, a: BodyPtr<UserData>, b: BodyPtr<UserData>, at: B2vec2, angle: f32, mark: Option<Entity>) {
         let mut joint_def = B2weldJointDef::default();
         joint_def.initialize(a.clone(), b.clone(), at);
         let joint = self.world.borrow_mut().create_joint(&B2JointDefEnum::WeldJoint(joint_def));
         let (local_a, local_b) = (a.borrow().get_local_point(at), b.borrow().get_local_point(at));
         let angle_a = angle - a.borrow().get_angle();
-        self.links.push(Link { kind: LinkKind::Weld, joint, a, b, local_a, local_b, strain: 0., angle_a, mark });
+        self.links.push(Link { kind, joint, a, b, local_a, local_b, strain: 0., angle_a, mark });
     }
 
     /// Ties two bodies together with a rope of `length` meters, from a point in world meters on each.
@@ -402,11 +425,11 @@ impl PhysicsWorld {
         self.links.push(Link { kind: LinkKind::Tether, joint, a, b, local_a, local_b, strain: 0., angle_a: 0., mark: None });
     }
 
-    /// The entities tied to `entity` by tethers, directly or through others in between. Not `entity` itself.
+    /// The entities tied to `entity` by tethers or docks, directly or through others in between. Not `entity` itself.
     pub(crate) fn tethered(&self, entity: Entity) -> Vec<Entity> {
         let body_entity = |body: &BodyPtr<UserData>| body.borrow().get_user_data().and_then(|data| data.entity);
         let ends: Vec<(Entity, Entity)> = self.links.iter()
-            .filter(|link| link.kind == LinkKind::Tether)
+            .filter(|link| link.kind.carries_power())
             .filter_map(|link| Some((body_entity(&link.a)?, body_entity(&link.b)?)))
             .collect();
 
@@ -522,15 +545,27 @@ impl PhysicsWorlds {
             .collect();
 
         let power_indicators = power_indicators_json(body_json).map(|center| scale * center).collect();
+        let extension_ports: Vec<(Side, B2vec2)> = extension_ports(path, &json).into_iter()
+            .filter_map(|(name, at)| match Side::from_rube(&name) {
+                Some(side) => Some((side, scale * at)),
+                None => {
+                    warn!("{path}: extension port {name} is not north, south, east or west");
+                    None
+                }
+            })
+            .collect();
 
         let world = self.get_mut(id);
         let body = create_body(&world.world, body_json, scale);
+        for (side, at) in &extension_ports {
+            add_docking_port(&body, *at, side.turn());
+        }
         body.borrow_mut().set_transform(position, angle);
         // So whatever touches the body can tell which entity it touched
         let mut data = body.borrow().get_user_data().unwrap_or_default();
         data.entity = Some(entity);
         body.borrow_mut().set_user_data(&data);
         world.bodies.insert(entity, body);
-        Some(Prefab { image, interactables, power_indicators, derelict_image })
+        Some(Prefab { image, interactables, power_indicators, derelict_image, extension_ports })
     }
 }

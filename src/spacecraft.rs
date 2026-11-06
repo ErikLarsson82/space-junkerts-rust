@@ -1,6 +1,6 @@
-//! The spacecraft the astronauts build to travel away in, the end goal of the game. For now its parts are only built
-//! at a terminal, and it travels once it has every part and enough ice for fuel in the ship modules. Travelling only
-//! shows a victory for VICTORY_SECONDS, and the game carries on.
+//! The spacecraft the astronauts build to travel away in, the end goal of the game. Its parts are ship modules docked
+//! to the ship, see ship_modules.rs, and it travels once it has every part and enough ice for fuel in the ship
+//! modules. Travelling only shows a victory for VICTORY_SECONDS, and the game carries on.
 //! Not here: the terminal menus are in terminal.rs, and the victory music is played in audio.rs.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use bevy::prelude::*;
 use box2d_rs::b2_body::BodyPtr;
 
-use crate::physics::{LinkKind, PhysicsWorlds, RawMaterial, UserData};
+use crate::physics::{PhysicsWorlds, RawMaterial, UserData};
 
 // The spacecraft needs this much ice for fuel to travel, or none in free mode
 const ICE_FOR_FUEL: u32 = 20;
@@ -45,17 +45,22 @@ impl SpacecraftPart {
     }
 }
 
-/// Which parts of the spacecraft are built
-#[derive(Resource, Default)]
+/// Which parts of the spacecraft a ship has
+#[derive(Default)]
 pub(crate) struct Spacecraft([bool; SpacecraftPart::ALL.len()]);
 
 impl Spacecraft {
-    pub(crate) fn has(&self, part: SpacecraftPart) -> bool {
-        self.0[part as usize]
+    /// The spacecraft of the parts a ship has docked
+    pub(crate) fn new(parts: impl IntoIterator<Item = SpacecraftPart>) -> Self {
+        let mut spacecraft = Self::default();
+        for part in parts {
+            spacecraft.0[part as usize] = true;
+        }
+        spacecraft
     }
 
-    pub(crate) fn build(&mut self, part: SpacecraftPart) {
-        self.0[part as usize] = true;
+    pub(crate) fn has(&self, part: SpacecraftPart) -> bool {
+        self.0[part as usize]
     }
 
     /// It has every part, and enough fuel to travel
@@ -92,12 +97,12 @@ pub(crate) fn tethered_ice(worlds: &PhysicsWorlds, module: Entity, ice_in: impl 
     tethered_to(worlds, module).into_iter().filter_map(ice_in).sum()
 }
 
-/// `module` first, and then everything tethered to it, tether by tether, as power goes along them. Through anything
-/// tethered, as an astronaut holding two tethers, so it can be more than ship modules.
+/// `module` first, and then everything tethered or docked to it, link by link, as power goes along them. Through
+/// anything tethered, as an astronaut holding two tethers, so it can be more than ship modules.
 pub(crate) fn tethered_to(worlds: &PhysicsWorlds, module: Entity) -> Vec<Entity> {
     let mut tethers: HashMap<Entity, Vec<Entity>> = HashMap::new();
     for world in worlds.worlds.values() {
-        for link in world.links.iter().filter(|link| link.kind == LinkKind::Tether) {
+        for link in world.links.iter().filter(|link| link.kind.carries_power()) {
             let entity = |body: &BodyPtr<UserData>| body.borrow().get_user_data().and_then(|data| data.entity);
             if let (Some(a), Some(b)) = (entity(&link.a), entity(&link.b)) {
                 tethers.entry(a).or_default().push(b);
@@ -162,8 +167,7 @@ pub(crate) struct SpacecraftPlugin;
 
 impl Plugin for SpacecraftPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Spacecraft>()
-            .add_message::<Victory>()
+        app.add_message::<Victory>()
             .add_systems(Update, (show_victory, hide_victory).chain());
     }
 }

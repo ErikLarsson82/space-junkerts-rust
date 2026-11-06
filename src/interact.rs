@@ -89,8 +89,8 @@ impl Action {
     }
 }
 
-/// An on-board battery is full at this charge, 1000 times the battery an astronaut carries
-pub(crate) const ON_BOARD_CAPACITY: u32 = 100_000;
+/// An on-board battery is full at this charge, 5 times the battery an astronaut carries
+pub(crate) const ON_BOARD_CAPACITY: u32 = 500;
 
 /// The charge of an on-board battery. Its RUBE file gives what it starts at, in percent of ON_BOARD_CAPACITY.
 #[derive(Component)]

@@ -17,6 +17,52 @@
 					{
 						"center" : 
 						{
+							"x" : 0,
+							"y" : 0.45
+						},
+						"radius" : 0.02466397546231747
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "extension_port",
+							"string" : "north"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "extension_port_north_fixture"
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : 0,
+							"y" : -0.45
+						},
+						"radius" : 0.02466397546231747
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "extension_port",
+							"string" : "south"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "extension_port_south_fixture"
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
 							"x" : -0.2252252101898193,
 							"y" : -0.2288564145565033
 						},
@@ -86,13 +132,13 @@
 				}
 			],
 			"linearVelocity" : 0,
-			"massData-I" : 0.2995234429836273,
+			"massData-I" : 0.3003014624118805,
 			"massData-center" : 
 			{
-				"x" : 0.0002830087032634765,
-				"y" : 0.0003351106715854257
+				"x" : 0.0002826059062499553,
+				"y" : 0.0003315489157103002
 			},
-			"massData-mass" : 2.681677818298340,
+			"massData-mass" : 2.685499906539917,
 			"name" : "cargo-module-body",
 			"position" : 0,
 			"type" : 2

@@ -22,6 +22,7 @@ mod pilot;
 mod player;
 mod power;
 mod smash;
+mod ship_modules;
 mod spacecraft;
 mod storage;
 mod stun;
@@ -156,6 +157,7 @@ fn main() {
                 particles::ParticlesPlugin,
                 battery_indicator::BatteryIndicatorPlugin,
                 generator::GeneratorPlugin,
+                ship_modules::ShipModulesPlugin,
             )
         )
         .add_systems(Startup, spawn_hud)

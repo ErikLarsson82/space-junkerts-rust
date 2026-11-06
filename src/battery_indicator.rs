@@ -1,7 +1,8 @@
 //! A battery indicator in the corner of each player's minimap, for the charge of the battery the astronaut carries.
 //! It steps down from full to nearly empty, and when the battery runs empty it blinks EMPTY_PLAYS times and stays
-//! empty, and again each time the astronaut tries to use something with it empty. It is only there while the minimap
-//! shows a map, so not behind a terminal or an inventory.
+//! empty, and again each time the astronaut tries to use something with it empty, but not while it is still blinking,
+//! so holding the trigger doesn't restart it every frame. It is only there while the minimap shows a map, so not
+//! behind a terminal or an inventory.
 //! Not here: the charge is in Player::power, see player.rs, and it is used up and charged in power.rs and terminal.rs.
 
 use bevy::prelude::*;
@@ -21,6 +22,7 @@ const EMPTY_FRAMES: usize = 4;
 // The blink plays this many times, and then it stays on the first frame of it
 const EMPTY_PLAYS: usize = 2;
 const EMPTY_FRAME_SECONDS: f32 = 0.15;
+const BLINK_SECONDS: f32 = (EMPTY_FRAMES * EMPTY_PLAYS) as f32 * EMPTY_FRAME_SECONDS;
 // How far its background is from the top left corner of the minimap, in pixels of the minimap
 const MARGIN: f32 = 6.;
 // The background round it, one pixel of the 1x art wider on every side
@@ -30,6 +32,10 @@ const BACKGROUND_COLOR: Color = Color::srgb(0x30 as f32 / 255., 0x62 as f32 / 25
 /// A player tried to use something that runs on its battery, and the battery is empty
 #[derive(Message)]
 pub(crate) struct BatteryEmpty(pub(crate) Entity);
+
+/// A battery indicator started blinking, see BatteryEmpty
+#[derive(Message)]
+pub(crate) struct BatteryBlinked;
 
 /// A player's battery indicator, and how long ago its battery ran empty, while it is empty
 #[derive(Component)]
@@ -83,6 +89,7 @@ fn add_battery_indicators(
 fn show_battery_charge(
     time: Res<Time>,
     mut tried_empty: MessageReader<BatteryEmpty>,
+    mut blinked: MessageWriter<BatteryBlinked>,
     mut players: Query<(&Player, &TerminalScreen, &InventoryScreen, &mut BatteryIndicator)>,
     mut nodes: Query<&mut Visibility, With<Node>>,
     mut images: Query<&mut ImageNode>,
@@ -90,8 +97,9 @@ fn show_battery_charge(
     for BatteryEmpty(player) in tried_empty.read() {
         if let Ok((player, _, _, mut indicator)) = players.get_mut(*player)
             && player.power == 0
+            && indicator.empty_seconds.is_some_and(|seconds| seconds >= BLINK_SECONDS)
         {
-            indicator.empty_seconds = Some(0.);
+            indicator.empty_seconds = None;
         }
     }
 
@@ -109,10 +117,13 @@ fn show_battery_charge(
             ((used * CHARGE_FRAMES as f32) as usize).min(CHARGE_FRAMES - 1)
         } else {
             // Counts on while it is covered too, so it doesn't blink again later
-            let seconds = indicator.empty_seconds.get_or_insert(0.);
+            let seconds = indicator.empty_seconds.get_or_insert_with(|| {
+                blinked.write(BatteryBlinked);
+                0.
+            });
             *seconds += time.delta_secs();
             let step = (*seconds / EMPTY_FRAME_SECONDS) as usize;
-            CHARGE_FRAMES + if step < EMPTY_FRAMES * EMPTY_PLAYS { step % EMPTY_FRAMES } else { 0 }
+            CHARGE_FRAMES + if *seconds < BLINK_SECONDS { step % EMPTY_FRAMES } else { 0 }
         };
         if let Some(atlas) = &mut image.texture_atlas
             && atlas.index != frame
@@ -127,6 +138,7 @@ pub(crate) struct BatteryIndicatorPlugin;
 impl Plugin for BatteryIndicatorPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<BatteryEmpty>()
+            .add_message::<BatteryBlinked>()
             .add_systems(Update, (add_battery_indicators, show_battery_charge).chain());
     }
 }

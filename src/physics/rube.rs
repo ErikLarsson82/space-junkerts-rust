@@ -13,12 +13,17 @@ use box2d_rs::{
 use serde_json::Value;
 
 use super::{
-    PIXELS_PER_METER, SPACE_DRAG, to_vec2,
+    ART_PIXELS_PER_METER, PIXELS_PER_METER, SPACE_DRAG, to_b2, to_vec2,
     world::{BodyData, FixtureData, UserData},
 };
 
 // How far a RUBE image's size can be from the size of its art before it is reported, 0.01 = 1%
 const IMAGE_SIZE_TOLERANCE: f32 = 0.01;
+/// The docking port the game adds to a body at each of its extension ports: a sensor, and its art. Authored lying along
+/// the north side of a module, around the origin.
+pub(crate) const DOCKING_PORT_PATH: &str = "assets/docking-port.json";
+// How far an extension port can be from where it lines up with the art before it is reported, in meters
+const PORT_SNAP_TOLERANCE: f32 = 0.001;
 
 /// A RUBE image, in meters
 pub(crate) struct RubeImage {
@@ -98,8 +103,26 @@ pub(crate) fn create_body(world: &B2worldPtr<UserData>, json: &Value, scale: f32
         ..default()
     };
     let body = B2world::create_body(world.clone(), &body_def);
+    add_fixtures(&body, json, scale, B2vec2::zero(), 0.);
+    body
+}
 
+/// Adds the docking port's sensor to a body, at `at` relative to the body and turned by `turn` from lying along the
+/// north side, see DOCKING_PORT_PATH
+pub(crate) fn add_docking_port(body: &BodyPtr<UserData>, at: B2vec2, turn: f32) {
+    let json = load_json(DOCKING_PORT_PATH);
+    add_fixtures(body, prefab_body_json(&json).unwrap_or(&Value::Null), 1., at, turn);
+}
+
+/// Adds the fixtures of a json body to `body`, `scale` times as big around the json body's origin, then turned by
+/// `turn` and moved to `at`
+fn add_fixtures(body: &BodyPtr<UserData>, json: &Value, scale: f32, at: B2vec2, turn: f32) {
+    let place = |point: B2vec2| at + to_b2(Vec2::from_angle(turn).rotate(to_vec2(scale * point)));
     for fixture in json["fixture"].as_array().into_iter().flatten() {
+        // Only marks a spot, see extension_ports
+        if json_custom_property(fixture, "extension_port").is_some() {
+            continue;
+        }
         let is_sensor = fixture["sensor"].as_bool().unwrap_or(false);
         let mut fixture_def = B2fixtureDef {
             // A sensor only detects, it should not make its body heavier or shift its center of mass
@@ -113,13 +136,13 @@ pub(crate) fn create_body(world: &B2worldPtr<UserData>, json: &Value, scale: f32
 
         if let Some(circle) = fixture.get("circle") {
             let mut shape = B2circleShape::default();
-            shape.m_p = scale * json_vec2(&circle["center"]);
+            shape.m_p = place(json_vec2(&circle["center"]));
             shape.base.m_radius = scale * json_f32(&circle["radius"]);
             fixture_def.shape = Some(Rc::new(RefCell::new(shape)));
         } else if let Some(polygon) = fixture.get("polygon") {
             let xs = polygon["vertices"]["x"].as_array().into_iter().flatten();
             let ys = polygon["vertices"]["y"].as_array().into_iter().flatten();
-            let points: Vec<B2vec2> = xs.zip(ys).map(|(x, y)| scale * B2vec2::new(json_f32(x), json_f32(y))).collect();
+            let points: Vec<B2vec2> = xs.zip(ys).map(|(x, y)| place(B2vec2::new(json_f32(x), json_f32(y)))).collect();
             let mut shape = B2polygonShape::default();
             shape.set(&points);
             fixture_def.shape = Some(Rc::new(RefCell::new(shape)));
@@ -130,8 +153,6 @@ pub(crate) fn create_body(world: &B2worldPtr<UserData>, json: &Value, scale: f32
 
         B2body::create_fixture(body.clone(), &fixture_def);
     }
-
-    body
 }
 
 /// What the player can do with a fixture, from the custom property that is set on it
@@ -177,6 +198,31 @@ pub(crate) fn power_indicators_json(json: &Value) -> impl Iterator<Item = B2vec2
     json["fixture"].as_array().into_iter().flatten()
         .filter(|fixture| json_custom_bool(fixture, "power_indicator"))
         .filter_map(|fixture| Some(json_vec2(&fixture.get("circle")?["center"])))
+}
+
+/// The side and center of every circle fixture of the body of a RUBE file with the custom string property
+/// extension_port, relative to the body. They only mark where a docking port goes, and are left out of the body.
+/// A docking port is an even number of art pixels across both ways, so its middle is moved onto the nearest corner
+/// of the art's pixels, with a warning when that moves it, so the ports of two docked modules line up pixel for pixel.
+pub(crate) fn extension_ports(path: &str, json: &Value) -> Vec<(String, B2vec2)> {
+    let image = rube_image(json);
+    let fixtures = prefab_body_json(json).and_then(|body| body["fixture"].as_array()).into_iter().flatten();
+    fixtures
+        .filter_map(|fixture| {
+            let side = json_custom_str(fixture, "extension_port")?;
+            let at = to_vec2(json_vec2(&fixture.get("circle")?["center"]));
+            let Some(image) = &image else {
+                return Some((side.to_owned(), to_b2(at)));
+            };
+            // The art's pixels count from its top left
+            let top_left = image.center + Vec2::new(-image.size.x, image.size.y) / 2.;
+            let snapped = top_left + ((at - top_left) * ART_PIXELS_PER_METER).round() / ART_PIXELS_PER_METER;
+            if snapped.distance(at) > PORT_SNAP_TOLERANCE {
+                warn!("{path}: extension port {side} is at {at}, moved to {snapped} to line up with the art's pixels");
+            }
+            Some((side.to_owned(), to_b2(snapped)))
+        })
+        .collect()
 }
 
 /// The first image of a RUBE file, leaving out derelict art, see rube_derelict_image.

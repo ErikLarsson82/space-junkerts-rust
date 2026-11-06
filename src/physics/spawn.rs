@@ -9,6 +9,7 @@ use crate::{
     generator::Generator,
     Sandbox,
     power::{UsesPower, spawn_power_indicator},
+    ship_modules::ExtensionPorts,
     claw::{CLAW_MODULE_PATH, ClawModule},
     interact::{self, Action},
     player::ASTRONAUT_PATH,
@@ -18,7 +19,7 @@ use crate::{
 
 use super::{
     ART_PIXELS_PER_METER, PIXELS_PER_METER, meters_to_world,
-    rube::{RubeImage, load_json, rube_image},
+    rube::{DOCKING_PORT_PATH, RubeImage, load_json, rube_image},
     sync_bodies, to_b2, to_vec2,
     world::{InWorld, PhysicsWorlds, Spawn, WorldId},
 };
@@ -33,6 +34,8 @@ const ELECTRONIC_CIRCUIT_PATH: &str = "assets/electronic-circuit.json";
 const METAL_PATH: &str = "assets/metal.json";
 const ICE_PATH: &str = "assets/ice.json";
 
+// A docking port is drawn in front of the module it is on, as it is on the edge of its art
+const DOCKING_PORT_Z: f32 = 0.1;
 // Closest a new cargo module is placed to the edge of deep space, in meters
 const SPAWN_MARGIN: f32 = 1.;
 // Players spawn this far apart, side by side from the spawn point, in meters
@@ -254,6 +257,23 @@ pub(crate) fn spawn_prefab_scaled(
         };
         let indicator = spawn_power_indicator(commands, id, center);
         commands.entity(entity).add_child(indicator);
+    }
+    if !prefab.extension_ports.is_empty() {
+        let ports = prefab.extension_ports.iter()
+            .map(|&(side, at)| {
+                let mut port = commands.spawn((
+                    Transform::from_translation((to_vec2(at) * PIXELS_PER_METER).extend(DOCKING_PORT_Z))
+                        .with_rotation(Quat::from_rotation_z(side.turn())),
+                    id.render_layers(),
+                ));
+                if let Some(sprite) = prefab_sprite(asset_server, DOCKING_PORT_PATH) {
+                    port.insert(sprite);
+                }
+                (side, at, port.id())
+            })
+            .collect::<Vec<_>>();
+        commands.entity(entity).add_children(&ports.iter().map(|(.., port)| *port).collect::<Vec<_>>());
+        commands.entity(entity).insert(ExtensionPorts::new(&ports));
     }
     for interactable in prefab.interactables {
         // A child of the prefab, so it follows the body around

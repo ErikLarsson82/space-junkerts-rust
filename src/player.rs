@@ -22,6 +22,8 @@ pub(crate) const MAX_PLAYERS: usize = 4;
 
 /// The battery an astronaut carries is full at this charge
 pub(crate) const PERSONAL_CAPACITY: u16 = 100;
+// The charge an astronaut's battery starts with, out of sandbox mode
+const STARTING_POWER: u16 = 20;
 // With the battery in its hands, an astronaut's battery holds this many times as much, see Player::capacity
 const HANDHELD_CAPACITY_FACTOR: u16 = 4;
 
@@ -104,9 +106,9 @@ pub(crate) struct Player {
 
 impl Player {
     /// Equipment is picked up from the cargo spots, see inventory.rs. In sandbox mode North switches through every
-    /// piece of it anyway, see switch_equipment, and the battery starts full.
+    /// piece of it anyway, see switch_equipment, and the battery starts full instead of at STARTING_POWER.
     fn new(number: usize, sandbox: bool) -> Self {
-        let power = if sandbox { PERSONAL_CAPACITY } else { 0 };
+        let power = if sandbox { PERSONAL_CAPACITY } else { STARTING_POWER };
         Self {
             number,
             in_hands: None,

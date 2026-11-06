@@ -1,7 +1,8 @@
 //! Which modules have power, and the batteries it comes from. A module runs on the on-board battery inside it, or on
-//! the battery an astronaut holds close to it. Power also goes along tethers, so a module tethered to something
-//! powered runs on the same battery. Every module that runs on a battery drains it.
-//! A light on each module pulses while it has power. In free mode the batteries don't drain.
+//! the battery an astronaut holds close to it. Power also goes along tethers and docks, so a module tethered or docked
+//! to something powered runs on the same battery. Every module that runs on a handheld battery drains it, while an
+//! on-board battery is only drained by what it is used for. A light on each module pulses while it has power. In free
+//! mode the batteries don't drain.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -11,7 +12,7 @@ use box2d_rs::b2_body::BodyPtr;
 use crate::{
     FreePower,
     interact::{BatteryCharge, Interactable},
-    physics::{ART_PIXELS_PER_METER, InWorld, LinkKind, PIXELS_PER_METER, PhysicsWorlds, UserData, WorldId},
+    physics::{ART_PIXELS_PER_METER, InWorld, PIXELS_PER_METER, PhysicsWorlds, UserData, WorldId},
     player::{Equipment, Player},
 };
 
@@ -28,11 +29,9 @@ const HANDHELD_RANGE: f32 = 1.5;
 // How fast a battery in an astronaut's hands charges each other astronaut in range, in charge per second. Quickly, so
 // standing close tops them up.
 const SHARE_PER_SECOND: f32 = 50.;
-// How much charge each module that runs on a battery takes from it, per second.
+// How much charge each module that runs on a handheld battery takes from it, per second.
 // The battery an astronaut carries holds 100, and lasts 200 s for one module.
 const HANDHELD_DRAIN_PER_SECOND: f32 = 0.5;
-// An on-board battery holds ON_BOARD_CAPACITY, and lasts about 4.6 days for one module
-const ON_BOARD_DRAIN_PER_SECOND: f32 = 0.25;
 const RANGE_COLOR: Color = Color::srgba(0x9b as f32 / 255., 0xbc as f32 / 255., 0x0f as f32 / 255., 0.25);
 
 /// A module that runs on power, and is Powered while a battery gives it some
@@ -69,17 +68,18 @@ pub(crate) fn spawn_power_indicator(commands: &mut Commands, id: WorldId, center
     )).id()
 }
 
-/// Works out which battery each module runs on, drains the batteries for it, and marks the modules that have power
+/// Works out which battery each module runs on, drains the handheld batteries for it, and marks the modules that
+/// have power
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn distribute_power(
     mut commands: Commands,
     time: Res<Time>,
     worlds: NonSend<PhysicsWorlds>,
-    // Charge each source owes that is less than a whole unit yet
-    mut drain_due: Local<HashMap<Source, f32>>,
+    // Charge each player's battery owes that is less than a whole unit yet
+    mut drain_due: Local<HashMap<Entity, f32>>,
     modules: Query<(Entity, &InWorld, &Transform, Has<Powered>, Option<&Children>), With<UsesPower>>,
     portals: Query<&Interactable>,
-    mut on_board: Query<(Entity, &InWorld, &mut BatteryCharge)>,
+    on_board: Query<(Entity, &InWorld, &BatteryCharge)>,
     mut players: Query<(Entity, &mut Player, &InWorld, &Transform)>,
     free: Res<FreePower>,
 ) {
@@ -115,7 +115,7 @@ pub(crate) fn distribute_power(
     // Who is tethered to whom, both ways
     let mut tethers: HashMap<Entity, Vec<Entity>> = HashMap::new();
     for world in worlds.worlds.values() {
-        for link in world.links.iter().filter(|link| link.kind == LinkKind::Tether) {
+        for link in world.links.iter().filter(|link| link.kind.carries_power()) {
             let entity = |body: &BodyPtr<UserData>| body.borrow().get_user_data().and_then(|data| data.entity);
             if let (Some(a), Some(b)) = (entity(&link.a), entity(&link.b)) {
                 tethers.entry(a).or_default().push(b);
@@ -140,34 +140,23 @@ pub(crate) fn distribute_power(
         }
     }
 
-    // Every module drains the battery it runs on
-    let mut load: HashMap<Source, u32> = HashMap::new();
+    // Every module drains the handheld battery it runs on
+    let mut load: HashMap<Entity, u32> = HashMap::new();
     for source in runs_on.values().filter(|_| !free.0) {
-        *load.entry(*source).or_default() += 1;
+        if let Source::Handheld(player) = source {
+            *load.entry(*player).or_default() += 1;
+        }
     }
-    for (source, modules) in load {
-        let due = drain_due.entry(source).or_default();
-        let rate = match source {
-            Source::OnBoard(_) => ON_BOARD_DRAIN_PER_SECOND,
-            Source::Handheld(_) => HANDHELD_DRAIN_PER_SECOND,
-        };
-        *due += modules as f32 * rate * time.delta_secs();
-        let whole = *due as u32;
+    for (player, modules) in load {
+        let due = drain_due.entry(player).or_default();
+        *due += modules as f32 * HANDHELD_DRAIN_PER_SECOND * time.delta_secs();
+        let whole = *due as u16;
         if whole == 0 {
             continue;
         }
         *due -= whole as f32;
-        match source {
-            Source::OnBoard(battery) => {
-                if let Ok((.., mut charge)) = on_board.get_mut(battery) {
-                    charge.0 = charge.0.saturating_sub(whole);
-                }
-            }
-            Source::Handheld(player) => {
-                if let Ok((_, mut player, ..)) = players.get_mut(player) {
-                    player.power = player.power.saturating_sub(whole.min(u16::MAX as u32) as u16);
-                }
-            }
+        if let Ok((_, mut player, ..)) = players.get_mut(player) {
+            player.power = player.power.saturating_sub(whole);
         }
     }
 

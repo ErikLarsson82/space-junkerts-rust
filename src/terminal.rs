@@ -29,7 +29,8 @@ use crate::{
     physics::{InWorld, PIXELS_PER_METER, PhysicsWorlds, RawMaterial, ShipAlpha, WorldId, world_to_meters},
     player::{Player, PlayerParts},
     power::Powered,
-    spacecraft::{self, Fuel, Spacecraft, SpacecraftPart, Victory},
+    ship_modules::{ExtensionPorts, PortState, ShipModuleType, ShipPart, Side},
+    spacecraft::{self, Fuel, Spacecraft, SpacecraftPart, Victory, tethered_to},
     storage::{ASTRONAUT_CAPACITY_PER_UPGRADE, RawStorage},
 };
 
@@ -66,8 +67,10 @@ enum Menu {
     Upgrade,
     /// The sticks fly the ship module the terminal is in, see pilot.rs. Has no entries, back stops piloting.
     Pilot,
-    /// The parts of the spacecraft, paid for with what the ship module stores, see spacecraft.rs
-    BuildSpacecraft,
+    /// The extension ports of the ship module the terminal is in, and autobuild, see ship_modules.rs
+    BuildShipModule,
+    /// The ship modules that can be built on the port on this side
+    ChooseShipModule(Side),
     /// What the spacecraft still needs, and travelling away in it once it has it all
     SpaceTravel,
     /// Starts and stops the generator of the module the terminal is in, and shows how far along it is, see generator.rs
@@ -118,8 +121,10 @@ enum Task {
     ToggleDrillStation,
     /// Starts the generator of the module the terminal is in when true, and stops it when false, see generator.rs
     RunGenerator(bool),
-    /// Builds a part of the spacecraft, with what the module stores
-    Build(SpacecraftPart),
+    /// Puts a blueprint of a ship module on the docking port on this side, see ship_modules.rs
+    StartShipModule(Side, ShipModuleType),
+    /// Switches autobuild of the module's blueprints on or off
+    ToggleAutobuild,
     /// Travels away in the spacecraft, which shows the victory
     Travel,
 }
@@ -167,6 +172,8 @@ struct Machines<'w, 's> {
     drill_stations: Query<'w, 's, &'static mut DrillStation>,
     generators: Query<'w, 's, &'static mut Generator>,
     ship_alphas: Query<'w, 's, (), With<ShipAlpha>>,
+    extension_ports: Query<'w, 's, &'static mut ExtensionPorts>,
+    ship_parts: Query<'w, 's, &'static ShipPart>,
 }
 
 impl Machines<'_, '_> {
@@ -181,6 +188,12 @@ impl Machines<'_, '_> {
             Err(_) => ModuleKind::Other(self.generators.get(module).ok().map(|generator| generator.running)),
         }
     }
+
+    /// The parts of the spacecraft docked to the ship the module is part of
+    fn spacecraft(&self, worlds: &PhysicsWorlds, module: Option<Entity>) -> Spacecraft {
+        let docked = module.map(|module| tethered_to(worlds, module)).unwrap_or_default();
+        Spacecraft::new(docked.into_iter().filter_map(|entity| self.ship_parts.get(entity).ok().map(|part| part.0)))
+    }
 }
 
 impl Menu {
@@ -192,6 +205,7 @@ impl Menu {
         module: ModuleKind,
         spacecraft: &Spacecraft,
         fuel: Fuel,
+        ports: Option<&ExtensionPorts>,
     ) -> Vec<(String, Command)> {
         let entries = || self.entries(sandbox).iter().map(|(name, command)| (name.to_string(), *command));
         match self {
@@ -224,12 +238,32 @@ impl Menu {
                     ("Handcrank".to_owned(), Command::Open(Menu::Handcrank)),
                 ]
             }
-            // A part that is built can't be built again
-            Menu::BuildSpacecraft => SpacecraftPart::ALL.iter()
-                .map(|&part| match spacecraft.has(part) {
-                    true => (format!("{} (built)", part.name()), Command::Disabled),
-                    false => (format!("Build {}", part.name().to_lowercase()), Command::Do(Task::Build(part))),
-                })
+            // Only a free port can get a blueprint
+            Menu::BuildShipModule => {
+                let Some(ports) = ports.filter(|ports| !ports.ports.is_empty()) else {
+                    return vec![("No extension ports".to_owned(), Command::Disabled)];
+                };
+                let mut entries: Vec<(String, Command)> = ports.ports.iter()
+                    .map(|port| {
+                        let side = port.side.name();
+                        match port.state {
+                            PortState::Free => (format!("{side} port"), Command::Open(Menu::ChooseShipModule(port.side))),
+                            PortState::Building { module, .. } => {
+                                (format!("{side} port: {} blueprint", module.name().to_lowercase()), Command::Disabled)
+                            }
+                            PortState::Docked { built: Some(module), .. } => {
+                                (format!("{side} port: {}", module.name().to_lowercase()), Command::Disabled)
+                            }
+                            PortState::Docked { built: None, .. } => (format!("{side} port: docked"), Command::Disabled),
+                        }
+                    })
+                    .collect();
+                let toggle = if ports.autobuild { "Disable autobuild" } else { "Enable autobuild" };
+                entries.push((toggle.to_owned(), Command::Do(Task::ToggleAutobuild)));
+                entries
+            }
+            Menu::ChooseShipModule(side) => ShipModuleType::ALL.iter()
+                .map(|&module| (module.name().to_owned(), Command::Do(Task::StartShipModule(side, module))))
                 .collect(),
             Menu::SpaceTravel => vec![match spacecraft.can_travel(fuel) {
                 true => ("Travel!".to_owned(), Command::Do(Task::Travel)),
@@ -248,7 +282,7 @@ impl Menu {
                 ("Pilot ship", Command::Open(Menu::Pilot)),
                 ("Craft item", Command::Open(Menu::Craft)),
                 ("Upgrade astronaut", Command::Open(Menu::Upgrade)),
-                ("Build spacecraft", Command::Open(Menu::BuildSpacecraft)),
+                ("Build ship module", Command::Open(Menu::BuildShipModule)),
                 ("Space travel", Command::Open(Menu::SpaceTravel)),
                 ("Recharge astronauts", Command::Open(Menu::Recharge)),
                 ("Generator", Command::Open(Menu::Generator)),
@@ -262,7 +296,7 @@ impl Menu {
                 ("Pilot ship", Command::Open(Menu::Pilot)),
                 ("Craft item", Command::Open(Menu::Craft)),
                 ("Upgrade", Command::Open(Menu::Upgrade)),
-                ("Build spacecraft", Command::Open(Menu::BuildSpacecraft)),
+                ("Build ship module", Command::Open(Menu::BuildShipModule)),
                 ("Space travel", Command::Open(Menu::SpaceTravel)),
                 ("Recharge astronauts", Command::Open(Menu::Recharge)),
                 ("Generator", Command::Open(Menu::Generator)),
@@ -297,7 +331,8 @@ impl Menu {
             | Menu::PowerOff
             | Menu::Camera
             | Menu::Pilot
-            | Menu::BuildSpacecraft
+            | Menu::BuildShipModule
+            | Menu::ChooseShipModule(_)
             | Menu::SpaceTravel
             | Menu::Recharge
             | Menu::Generator
@@ -459,7 +494,6 @@ fn choose_in_terminals(
     free: Res<FreeMode>,
     mut distress_calls: MessageWriter<DistressCall>,
     mut machines: Machines,
-    mut spacecraft: ResMut<Spacecraft>,
     mut victories: MessageWriter<Victory>,
 ) {
     let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
@@ -478,7 +512,9 @@ fn choose_in_terminals(
         // The other modules are tethered to it, so the modules are looked up as the player isn't one of them
         let ice_in = |entity| modules.get(entity).ok().map(|(stored, ..)| stored.count(RawMaterial::Ice));
         let fuel = Fuel::new(screen.module.map_or(0, |module| spacecraft::tethered_ice(&worlds, module, ice_in)), free.0);
-        let entries = screen.menu.current_entries(sandbox.0, &views, module, &spacecraft, fuel);
+        let spacecraft = machines.spacecraft(&worlds, screen.module);
+        let ports = screen.module.and_then(|module| machines.extension_ports.get(module).ok());
+        let entries = screen.menu.current_entries(sandbox.0, &views, module, &spacecraft, fuel, ports);
         let Some(task) = choose_in_terminal(controller_input, &mut screen, &entries) else {
             continue;
         };
@@ -508,6 +544,28 @@ fn choose_in_terminals(
             }
             continue;
         }
+        // The blueprint takes its raw materials later, see ship_modules.rs
+        if let Task::StartShipModule(side, built) = task {
+            if let Some(mut ports) = screen.module.and_then(|module| machines.extension_ports.get_mut(module).ok())
+                && ports.start(side, built)
+            {
+                let side = side.name().to_lowercase();
+                screen.message = Some(format!("{} blueprint on the {side} port.", built.name()));
+            }
+            // Back to the ports, where it shows
+            if let Some((menu, selected)) = screen.parents.pop() {
+                screen.menu = menu;
+                screen.selected = selected;
+            }
+            continue;
+        }
+        if let Task::ToggleAutobuild = task {
+            if let Some(mut ports) = screen.module.and_then(|module| machines.extension_ports.get_mut(module).ok()) {
+                ports.autobuild = !ports.autobuild;
+                screen.message = Some(if ports.autobuild { "Autobuild on." } else { "Autobuild off." }.into());
+            }
+            continue;
+        }
         let Some((mut stored, module_world, module_transform)) = screen.module.and_then(|module| modules.get_mut(module).ok()) else {
             screen.message = Some("No ship module connected.".into());
             continue;
@@ -533,24 +591,17 @@ fn choose_in_terminals(
             Task::Upgrade(upgrade) => {
                 apply_upgrade(upgrade, &mut stored, &mut player, &mut upgrades, &mut carried, sandbox.0 || free.0)
             }
-            Task::Build(part) => {
-                let name = part.name();
-                if !free.0 && !can_afford(part.cost(), &stored) {
-                    format!("Not enough materials for the {}.", name.to_lowercase())
-                } else {
-                    if !free.0 {
-                        pay(part.cost(), &mut stored);
-                    }
-                    spacecraft.build(part);
-                    format!("{name} built.")
-                }
-            }
             // Only there to choose when the spacecraft can travel. The ice stays where it is, as the game carries on.
             Task::Travel => {
                 victories.write(Victory);
                 "The spacecraft travels!".into()
             }
-            Task::View(_) | Task::DistressCall | Task::ToggleDrillStation | Task::RunGenerator(_) => {
+            Task::View(_)
+            | Task::DistressCall
+            | Task::ToggleDrillStation
+            | Task::RunGenerator(_)
+            | Task::StartShipModule(..)
+            | Task::ToggleAutobuild => {
                 unreachable!("handled above")
             }
         });
@@ -723,7 +774,6 @@ fn draw_terminals(
     sandbox: Res<Sandbox>,
     free: Res<FreeMode>,
     machines: Machines,
-    spacecraft: Res<Spacecraft>,
 ) {
     let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
     // An astronaut tethered to a module isn't one, so what it carries isn't fuel
@@ -755,9 +805,12 @@ fn draw_terminals(
                 let stored = screen.module.and_then(|module| storages.get(module).ok());
                 let module = machines.kind(screen.module);
                 let fuel = Fuel::new(screen.module.map_or(0, |module| spacecraft::tethered_ice(&worlds, module, ice_in)), free.0);
-                let entries = screen.menu.current_entries(sandbox.0, &views, module, &spacecraft, fuel);
+                let spacecraft = machines.spacecraft(&worlds, screen.module);
+                let ports = screen.module.and_then(|module| machines.extension_ports.get(module).ok());
+                let entries = screen.menu.current_entries(sandbox.0, &views, module, &spacecraft, fuel, ports);
                 let details = match screen.menu {
                     Menu::SpaceTravel => Some(requirements(&spacecraft, fuel)),
+                    Menu::BuildShipModule => ports.map(ship_module_status),
                     // The same ice as for the spacecraft's fuel
                     Menu::Generator => screen.module
                         .and_then(|module| machines.generators.get(module).ok())
@@ -881,8 +934,8 @@ fn draw_terminal(
         Some((_, Command::Do(Task::Craft(recipe)))) => {
             Some(needs(if free { "Needs, free in free mode" } else { "Needs" }, recipe.cost(), stored))
         }
-        Some((_, Command::Do(Task::Build(part)))) => {
-            Some(needs(if free { "Needs, free in free mode" } else { "Needs" }, part.cost(), stored))
+        Some((_, Command::Do(Task::StartShipModule(_, module)))) => {
+            Some(needs(if free { "Needs, free in free mode" } else { "Needs" }, module.cost(), stored))
         }
         Some((_, Command::Do(Task::Upgrade(upgrade)))) => {
             let (level, max) = (upgrades.level(*upgrade), upgrade.max_level());
@@ -905,14 +958,15 @@ fn draw_terminal(
 
     tui.draw(|frame| {
         let title = match screen.menu {
-            Menu::Craft => "Craft item",
-            Menu::Camera => "Camera",
-            Menu::Upgrade => "Upgrade astronaut",
-            Menu::BuildSpacecraft => "Build spacecraft",
-            Menu::SpaceTravel => "Space travel",
-            Menu::Recharge => "Recharge astronauts",
-            Menu::Generator => "Generator",
-            _ => "Terminal",
+            Menu::Craft => "Craft item".to_owned(),
+            Menu::Camera => "Camera".to_owned(),
+            Menu::Upgrade => "Upgrade astronaut".to_owned(),
+            Menu::BuildShipModule => "Build ship module".to_owned(),
+            Menu::ChooseShipModule(side) => format!("{} port", side.name()),
+            Menu::SpaceTravel => "Space travel".to_owned(),
+            Menu::Recharge => "Recharge astronauts".to_owned(),
+            Menu::Generator => "Generator".to_owned(),
+            _ => "Terminal".to_owned(),
         };
         let menu = Paragraph::new(lines).block(Block::bordered().title(title));
         // The menu, what goes with it under that, and how the last task went at the bottom
@@ -978,6 +1032,22 @@ fn draw_handcrank(mut tui: Mut<Tui>) {
         frame.render_widget(block, frame.area());
         frame.render_widget(Paragraph::new("Handcranking..."), inside);
     });
+}
+
+/// How far along the blueprint on each port is, and whether autobuild is on
+fn ship_module_status(ports: &ExtensionPorts) -> Paragraph<'static> {
+    let mut lines = vec![if ports.autobuild { Line::from("Autobuild: on".green()) } else { Line::from("Autobuild: off") }];
+    for port in &ports.ports {
+        let PortState::Building { module, .. } = port.state else {
+            continue;
+        };
+        lines.push(Line::from(format!("{} port: {}", port.side.name(), module.name().to_lowercase())));
+        for (material, delivered, needed) in port.progress() {
+            let line = Line::from(format!("  {:<18}{:>6}", material_name(material), format!("{delivered}/{needed}")));
+            lines.push(if delivered >= needed { line.green() } else { line });
+        }
+    }
+    Paragraph::new(lines).block(Block::bordered().title("Blueprints"))
 }
 
 /// A line for each thing the spacecraft needs to travel, green when it has it and red when it doesn't

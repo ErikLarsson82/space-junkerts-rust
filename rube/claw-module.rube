@@ -43,6 +43,13 @@
     
     {
       "class" : "fixture",
+      "displayName" : "extension_port",
+      "name" : "extension_port",
+      "type" : "string"
+    },
+    
+    {
+      "class" : "fixture",
       "displayName" : "power_indicator",
       "name" : "power_indicator",
       "type" : "bool"
@@ -186,17 +193,45 @@
               "x" : [ -0.2450014948844910 ],
               "y" : [ -0.2360106110572815 ]
             }
+          },
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
+                "name" : "extension_port",
+                "string" : "south"
+              }
+            ],
+            "density" : 1,
+            "friction" : 0.2,
+            "id" : 5,
+            "name" : "extension_port_south_fixture",
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.02466397546231747,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ 0.0 ],
+              "y" : [ -0.3549078404903412 ]
+            }
           }
         ],
         "id" : 1,
         "linearVelocity" : 0,
-        "massData-I" : 0.03083563596010208,
+        "massData-I" : 0.03107693605124950,
         "massData-center" : 
         {
-          "x" : -0.001158301485702395,
-          "y" : -0.1795417517423630
+          "x" : -0.001151820761151612,
+          "y" : -0.1805228888988495
         },
-        "massData-mass" : 0.3396681845188141,
+        "massData-mass" : 0.3415792584419250,
         "name" : "claw_body",
         "position" : 0,
         "type" : "dynamic"
