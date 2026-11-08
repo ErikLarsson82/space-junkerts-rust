@@ -12,6 +12,7 @@ use crate::{
     ship_modules::ExtensionPorts,
     claw::{CLAW_MODULE_PATH, ClawModule},
     interact::{self, Action},
+    lights,
     player::ASTRONAUT_PATH,
     tools::DrillHits,
     storage::{CARGO_MODULE_CAPACITY, RawStorage},
@@ -60,8 +61,7 @@ const START_CLAW_MODULE_OFFSET: Vec2 = Vec2::new(-1.5, -0.3);
 // its south port a little off the first one's north port, so the two can be nudged together and docked
 const SECOND_CARGO_MODULE_OFFSET: Vec2 = Vec2::new(0.1, 1.4);
 // Where one of each raw material is at the start, from the player spawn point, in meters. Above where the players spawn.
-const START_RAW_MATERIAL_OFFSETS: [(RawMaterial, Vec2); 3] = [
-    (RawMaterial::ElectronicCircuit, Vec2::new(-0.25, 1.)),
+const START_RAW_MATERIAL_OFFSETS: [(RawMaterial, Vec2); 2] = [
     (RawMaterial::Metal, Vec2::new(0.5, 1.)),
     (RawMaterial::Ice, Vec2::new(1.1, 1.)),
 ];
@@ -183,6 +183,10 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
             Transform::from_translation(meters_to_world(id, backdrop.center).extend(0.)),
             id.render_layers(),
         ));
+        // The inside of a module goes dark without power
+        if id != WorldId::DEEP_SPACE {
+            lights::spawn_darkness(commands, id, backdrop.center, backdrop.size);
+        }
     }
 
     for interactable in std::mem::take(&mut world.interactables) {

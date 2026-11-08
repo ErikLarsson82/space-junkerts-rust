@@ -4,10 +4,11 @@
 Arbetshypotesen är att jag renderar fullskärm 2560x1440, men många assets är 1280x720 och dubblerade i storlek samt pixel perfect-placerade (exempelvis bakgrund eller ram, samt UI-element).
 
 ## TODO
-
-
-### Bonus
-- Rendera TUI
+- Batteri-animation i modul
+- Ta bort två cargo holds i samma modul
+- Rename Cargo module till Operations hub
+- Cargo module har bara ett cargo som man kan loota om man ger den ström (och inte massa TUI)
+- Sorta TUI i olika kategorier
 
 ## Frågor
 

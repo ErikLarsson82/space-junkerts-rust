@@ -7,6 +7,7 @@ use box2d_rs::b2_math::B2vec2;
 
 use crate::{
     ControllerInput,
+    battery_indicator,
     physics::{
         self, ART_PIXELS_PER_METER, InWorld, InteractableDef, PIXELS_PER_METER, PhysicsDebug, PhysicsWorlds, WorldId, to_b2,
         world_to_meters,
@@ -73,7 +74,8 @@ impl Action {
             Action::Portal(_) if id == WorldId::DEEP_SPACE => Some("4x/hatch-exterior.png"),
             Action::Portal(_) => Some("4x/hatch-interior.png"),
             Action::Cargo => Some("4x/cargo-interior.png"),
-            Action::Battery(_) => Some("4x/battery-interior.png"),
+            // Its frame shows its charge, see battery_indicator.rs
+            Action::Battery(_) => Some(battery_indicator::ART),
             Action::Terminal => Some("4x/terminal.png"),
             // The construction site is the art, and the astronaut
             Action::Deposit | Action::Revive => None,
@@ -84,6 +86,7 @@ impl Action {
     fn sprite_sheet(self) -> Option<(UVec2, u32)> {
         match self {
             Action::Terminal => Some((UVec2::new(20, 24), 15)),
+            Action::Battery(_) => Some((battery_indicator::FRAME, battery_indicator::FRAMES)),
             _ => None,
         }
     }
@@ -242,10 +245,13 @@ pub(crate) fn spawn_interactable(
     }
     if let Some((frame_size, frames)) = def.action.sprite_sheet() {
         let layout = asset_server.add(TextureAtlasLayout::from_grid(frame_size, frames, 1, None, None));
-        commands.entity(entity).insert((
-            Sprite::from_atlas_image(asset_server.load(sprite), TextureAtlas { layout, index: 0 }),
-            Animation { frames: frames as usize, timer: Timer::from_seconds(FRAME_SECONDS, TimerMode::Repeating) },
-        ));
+        commands.entity(entity).insert(Sprite::from_atlas_image(asset_server.load(sprite), TextureAtlas { layout, index: 0 }));
+        // A battery's frame is picked by its charge instead
+        if !matches!(def.action, Action::Battery(_)) {
+            commands.entity(entity).insert(
+                Animation { frames: frames as usize, timer: Timer::from_seconds(FRAME_SECONDS, TimerMode::Repeating) },
+            );
+        }
     }
     entity
 }

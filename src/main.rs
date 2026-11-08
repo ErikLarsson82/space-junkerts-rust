@@ -16,6 +16,7 @@ mod generator;
 mod enemy;
 mod interact;
 mod inventory;
+mod lights;
 mod particles;
 mod physics;
 mod pilot;
@@ -158,6 +159,7 @@ fn main() {
                 battery_indicator::BatteryIndicatorPlugin,
                 generator::GeneratorPlugin,
                 ship_modules::ShipModulesPlugin,
+                lights::LightsPlugin,
             )
         )
         .add_systems(Startup, spawn_hud)

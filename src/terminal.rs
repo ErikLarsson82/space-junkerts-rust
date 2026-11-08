@@ -17,6 +17,7 @@ use ratatui::{
 
 use crate::{
     ControllerInput, FreeMode, Sandbox,
+    battery_indicator::BatteryEmpty,
     camera::{MainView, view_names, view_options},
     claw::ClawModule,
     crafting::{Recipe, Upgrade, Upgrades, can_afford, pay},
@@ -791,6 +792,7 @@ fn charge_batteries(
     time: Res<Time>,
     mut players: Query<(&mut TerminalScreen, &mut Player)>,
     mut batteries: Query<&mut BatteryCharge>,
+    mut tried_empty: MessageWriter<BatteryEmpty>,
 ) {
     for (mut screen, mut player) in &mut players {
         let Some(charge) = screen.charging.filter(|_| screen.open) else {
@@ -811,6 +813,10 @@ fn charge_batteries(
             Charge::OnBoard => (player.power as u32, on_board.0, ON_BOARD_CAPACITY),
         };
         if from == 0 || to >= capacity {
+            // Charging from an empty on-board battery makes it blink, see battery_indicator.rs
+            if from == 0 && charge == Charge::Personal && let Some(battery) = screen.battery {
+                tried_empty.write(BatteryEmpty(battery));
+            }
             screen.charging = None;
             screen.full_charge = None;
             continue;
