@@ -6,16 +6,17 @@
 //! or shoots, when an astronaut fires the auto rifle, and when a bullet hits an enemy ship. Every running drill, an
 //! astronaut's or a drill station's, plays a loop. A generator boots when it gets going and shuts down when it
 //! stops or stalls. A lost signal plays when a battery indicator blinks empty, and a reboot when the power comes back
-//! to a module.
+//! to a module. A shockwave goes off when a drill destroys something.
 //! Everything here listens to what other systems have done: MainView, InWorld, TerminalScreen, the hit log,
 //! Stunned, PickedUp, Hostile, BurstFired, RifleFired, BulletHit, DrillProgress, DrillStation, Generator,
-//! BatteryBlinked and PowerRestored.
+//! BatteryBlinked, PowerRestored and DrillDestroyed.
 
 use std::collections::{HashMap, HashSet};
 
 use bevy::{audio::Volume, prelude::*};
 
 use crate::{
+    asteroids::DrillDestroyed,
     battery_indicator::BatteryBlinked,
     bullets::{BulletHit, RifleFired},
     camera::MainView,
@@ -56,6 +57,7 @@ const ENEMY_HIT_PATH: &str = "sfx/blaster-rifle-suppressed-2.wav";
 const BOOT_PATH: &str = "sfx/computer-boot.wav";
 const SHUTDOWN_PATH: &str = "sfx/computer-shutdown.wav";
 const REBOOT_PATH: &str = "sfx/system-reboot.wav";
+const SHOCKWAVE_PATH: &str = "sfx/energy-shockwave.wav";
 const BATTERY_EMPTY_VOLUME: f32 = 0.7;
 
 // The music plays this long from the start, and then fades out over MUSIC_FADE_SECONDS
@@ -130,6 +132,7 @@ struct Sounds {
     boot: Handle<AudioSource>,
     shutdown: Handle<AudioSource>,
     reboot: Handle<AudioSource>,
+    shockwave: Handle<AudioSource>,
 }
 
 /// The mass of an astronaut, in kg, to tell how hard a hit was for her
@@ -168,6 +171,7 @@ fn start_audio(mut commands: Commands, asset_server: Res<AssetServer>) {
         boot: asset_server.load(BOOT_PATH),
         shutdown: asset_server.load(SHUTDOWN_PATH),
         reboot: asset_server.load(REBOOT_PATH),
+        shockwave: asset_server.load(SHOCKWAVE_PATH),
     });
     commands.insert_resource(AstronautMass(prefab_mass(ASTRONAUT_PATH)));
 }
@@ -396,6 +400,21 @@ fn play_victory(
     ));
 }
 
+/// A shockwave when a drill destroys something, once a frame however many things it was
+fn play_drill_destroyed(
+    _: On<DrillDestroyed>,
+    mut commands: Commands,
+    sounds: Res<Sounds>,
+    time: Res<Time>,
+    mut played_at: Local<Option<f32>>,
+) {
+    let now = time.elapsed_secs();
+    if *played_at != Some(now) {
+        *played_at = Some(now);
+        play(&mut commands, &sounds.shockwave, 1.);
+    }
+}
+
 fn play_hostile(_: On<Add, Hostile>, mut commands: Commands, sounds: Res<Sounds>) {
     play(&mut commands, &sounds.hostile, 1.);
 }
@@ -446,6 +465,7 @@ impl Plugin for AudioPlugin {
             .add_observer(play_stun)
             .add_observer(play_hostile)
             .add_observer(play_gain)
+            .add_observer(play_drill_destroyed)
             // Right after the step, while its hits are there
             .add_systems(FixedUpdate, play_impacts.after(physics::step_physics))
             .add_systems(Update, (fade_music, fade_ambience, play_airlock, play_typing, play_pick_up, play_bursts, play_rifle, play_enemy_hits, play_victory, play_drills, play_generators, play_battery_empty, play_power_restored));

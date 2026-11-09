@@ -33,7 +33,7 @@ const HELP_TEXT_SIZE: f32 = 28.;
 const HELP_TEXT_COLOR: Color = Color::srgb(0.6, 0.8, 0.2);
 // Why an electronic circuit can't be taken, shown in place of its name
 const NEEDS_CLAW: &str = "Need storage (handheld claw)";
-const STORAGE_FULL: &str = "Your storage is full";
+const STORAGE_FULL: &str = "No room for more circuits";
 // Covers the minimap while the inventory is open
 const BACKGROUND_COLOR: Color = Color::srgba(0.03, 0.08, 0.03, 0.9);
 
@@ -360,7 +360,7 @@ fn use_inventories(
             } else if carried.add(RawMaterial::ElectronicCircuit) {
                 *slot = None;
                 let position = world_to_meters(in_world.0, transform.translation.truncate());
-                commands.trigger(Gain { world: in_world.0, position, amount: 1 });
+                commands.trigger(Gain { world: in_world.0, position, amount: 1, material: Some(RawMaterial::ElectronicCircuit) });
                 None
             } else {
                 Some(STORAGE_FULL)

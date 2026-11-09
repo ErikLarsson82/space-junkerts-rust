@@ -12,7 +12,8 @@ use crate::{
     ship_modules::{ExtensionPorts, Prebuilt, ShipModuleType, Side},
     claw::{CLAW_MODULE_PATH, ClawModule},
     interact::{self, Action},
-    lights,
+    lights, material_bars,
+    module_hud::ModuleHud,
     player::ASTRONAUT_PATH,
     asteroids::{AsteroidKind, Immune},
     storage::{CARGO_MODULE_CAPACITY, RawStorage},
@@ -128,6 +129,15 @@ pub(crate) enum RawMaterial {
 
 impl RawMaterial {
     pub(crate) const ALL: [RawMaterial; 3] = [RawMaterial::ElectronicCircuit, RawMaterial::Metal, RawMaterial::Ice];
+
+    /// As in "+1 ice"
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            RawMaterial::ElectronicCircuit => "circuit",
+            RawMaterial::Metal => "metal",
+            RawMaterial::Ice => "ice",
+        }
+    }
 
     /// The RUBE file with its body and image
     pub(crate) fn path(self) -> &'static str {
@@ -247,6 +257,9 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
         }
     }
 
+    for center in std::mem::take(&mut world.material_indicators) {
+        material_bars::spawn_module_materials(commands, asset_server, id, center);
+    }
     for interactable in std::mem::take(&mut world.interactables) {
         let translation = meters_to_world(id, to_vec2(interactable.center)).extend(0.5);
         interact::spawn_interactable(commands, asset_server, id, translation, &interactable);
@@ -270,7 +283,7 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
             }
             "spawn_cargo_module" => {
                 let left_out = &STARTING_CARGO_LEFT_OUT;
-                let marker = (CargoModule, Handcrank);
+                let marker = (CargoModule, Handcrank, ModuleHud);
                 spawn_prefab_without_ports(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, left_out, marker)
             }
             "spawn_drill_station" => {

@@ -6,7 +6,7 @@
 
 use bevy::prelude::*;
 
-use crate::physics::{WorldId, meters_to_world};
+use crate::physics::{RawMaterial, WorldId, meters_to_world};
 
 const TWINKLE_ART: &str = "4x/twinkle_animation.png";
 const TWINKLE_FRAME: UVec2 = UVec2::new(20, 20);
@@ -19,12 +19,12 @@ const DASH_FRAME: UVec2 = UVec2::new(68, 48);
 const DASH_FRAMES: u32 = 5;
 // How long each frame is shown
 const FRAME_SECONDS: f32 = 0.08;
-// The "+1" of a gain, in pixels of the 4x art
+// The "+1 ice" of a gain, in pixels of the 4x art
 const GAIN_SIZE: f32 = 20.;
 const GAIN_COLOR: Color = Color::WHITE;
-// How long it floats up, in seconds, and how far, in pixels of the 4x art
-const GAIN_SECONDS: f32 = 0.5;
-const GAIN_RISE: f32 = 40.;
+// How long it floats up, in seconds, and how far, in pixels of the 4x art. Slowly, so it can be read.
+const GAIN_SECONDS: f32 = 1.4;
+const GAIN_RISE: f32 = 48.;
 
 /// Twinkles where something was taken in, in meters in the world `world`
 #[derive(Event)]
@@ -54,6 +54,8 @@ pub(crate) struct Gain {
     pub(crate) world: WorldId,
     pub(crate) position: Vec2,
     pub(crate) amount: u32,
+    /// What was gained, as in "+1 ice", or None for more than one material, as in "+3"
+    pub(crate) material: Option<RawMaterial>,
 }
 
 /// The text of a gain, floating up from `start` for GAIN_SECONDS, and despawned after
@@ -137,7 +139,10 @@ fn spawn_gain(gain: On<Gain>, mut commands: Commands) {
     // In front of the bodies and the other effects
     let start = meters_to_world(gain.world, gain.position).extend(1.6);
     commands.spawn((
-        Text2d::new(format!("+{}", gain.amount)),
+        Text2d::new(match gain.material {
+            Some(material) => format!("+{} {}", gain.amount, material.name()),
+            None => format!("+{}", gain.amount),
+        }),
         TextFont { font_size: FontSize::Px(GAIN_SIZE), ..default() },
         TextColor(GAIN_COLOR),
         Transform::from_translation(start),

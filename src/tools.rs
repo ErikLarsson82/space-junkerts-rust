@@ -41,8 +41,9 @@ const CHUNK_SIDE: f32 = 0.25;
 // After one hit of the drill a cooldown is required to be enabled again
 const DRILL_SECOND_COOLDOWN: f32 = 0.5;
 const HITS_TO_BREAK_CHUNK: u8 = 1;
-// What a broken asteroid-a leaves behind, with the chance of each. Whatever is left over leaves nothing.
-pub(crate) const CHUNK_YIELD: [(RawMaterial, f32); 2] = [(RawMaterial::Metal, 0.5), (RawMaterial::Ice, 0.5)];
+// What an asteroid-a broken up by a hard hit leaves behind, with the chance of each. Whatever is left over leaves
+// nothing. Mostly ice, as ice is needed for fuel and the generators. Drilling one leaves nothing at all.
+pub(crate) const CHUNK_YIELD: [(RawMaterial, f32); 2] = [(RawMaterial::Metal, 0.35), (RawMaterial::Ice, 0.65)];
 // Speed a chunk drifts off with, back and to the side, in m/s. On top of the speed of the asteroid where it broke off.
 const CHUNK_BACK_SPEED: f32 = 0.3;
 const CHUNK_SIDE_SPEED: f32 = 0.5;
@@ -289,9 +290,10 @@ fn emp_blast(world: &PhysicsWorld, own: &BodyPtr<UserData>) {
     }
 }
 
-/// While the handheld claw is in use, it chomps the asteroid-a in its jaws, right in front of the astronaut, and takes
-/// in the raw materials there, both into what the player carries. What doesn't fit is left where it is. Upgraded it
-/// breaks up asteroid-b too, and once more asteroid-c, see claw_level_for. Not the asteroids that are still immune.
+/// While the handheld claw is in use, it takes in the raw materials in its jaws, right in front of the astronaut, into
+/// what the player carries. What doesn't fit is left where it is. Upgraded it chomps the small asteroids there too,
+/// see claw_level_for, and leaves what they break up into in front of it, for it to take in once it is no longer
+/// immune. It doesn't touch what is still immune.
 /// Before the step, as bodies can't be destroyed during it.
 fn use_claws(
     mut commands: Commands,
@@ -299,7 +301,7 @@ fn use_claws(
     mut worlds: NonSendMut<PhysicsWorlds>,
     mut players: Query<(Entity, &Player, &InWorld, &mut RawStorage, &Upgrades)>,
     small_asteroids: Query<&AsteroidKind, Without<Immune>>,
-    materials: Query<&RawMaterial>,
+    materials: Query<&RawMaterial, Without<Immune>>,
 ) {
     for (entity, player, in_world, mut storage, upgrades) in &mut players {
         if player.in_hands != Some(Equipment::Claw) || !player.active {
@@ -318,9 +320,8 @@ fn use_claws(
         let level = upgrades.level(Upgrade::Claw);
         for caught in in_jaws {
             if let Ok(&kind) = small_asteroids.get(caught) {
-                if level >= claw_level_for(kind) {
-                    let storage = Some(&mut *storage);
-                    break_asteroid(&mut commands, &asset_server, &mut worlds, in_world.0, caught, kind, &CLAW_YIELD, storage);
+                if claw_level_for(kind).is_some_and(|needed| level >= needed) {
+                    break_asteroid(&mut commands, &asset_server, &mut worlds, in_world.0, caught, kind, &CLAW_YIELD);
                 }
             } else if let Ok(&material) = materials.get(caught) {
                 let world = worlds.get_mut(in_world.0);
@@ -330,7 +331,7 @@ fn use_claws(
                 }
                 let position = to_vec2(world.bodies[&caught].borrow().get_position());
                 commands.trigger(Twinkle { world: in_world.0, position });
-                commands.trigger(Gain { world: in_world.0, position, amount: 1 });
+                commands.trigger(Gain { world: in_world.0, position, amount: 1, material: Some(material) });
                 world.remove(caught);
                 commands.entity(caught).despawn();
             }
@@ -338,12 +339,14 @@ fn use_claws(
     }
 }
 
-/// The upgrade level of the handheld claw it takes to break up a small asteroid of `kind`
-fn claw_level_for(kind: AsteroidKind) -> u8 {
+/// The upgrade level of the handheld claw it takes to chomp a small asteroid of `kind`, if it can at all. Without
+/// upgrades it only takes in raw materials, upgraded once it chomps asteroid-a, and twice asteroid-b too. Never
+/// asteroid-c.
+fn claw_level_for(kind: AsteroidKind) -> Option<u8> {
     match kind {
-        AsteroidKind::A => 0,
-        AsteroidKind::B => 1,
-        AsteroidKind::C => 2,
+        AsteroidKind::A => Some(1),
+        AsteroidKind::B => Some(2),
+        AsteroidKind::C => None,
     }
 }
 
@@ -471,9 +474,8 @@ fn drill(
     }
 }
 
-/// Destroys an asteroid-a, and leaves one raw material where it was, picked by the chances in `yields`.
-/// Whatever chance is left over leaves nothing. The material goes straight into `storage` instead, if there is one
-/// with room. Must not be called during a step.
+/// Destroys an asteroid-a, and leaves one raw material where it was, picked by the chances in `yields`, immune for a
+/// moment, see asteroids.rs. Whatever chance is left over leaves nothing. Must not be called during a step.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn break_asteroid_a(
     commands: &mut Commands,
@@ -482,7 +484,6 @@ pub(crate) fn break_asteroid_a(
     id: WorldId,
     chunk: Entity,
     yields: &[(RawMaterial, f32)],
-    storage: Option<&mut RawStorage>,
 ) {
     // Two drills can break the same one in the same step
     let Some(body) = worlds.get(id).bodies.get(&chunk) else {
@@ -496,19 +497,9 @@ pub(crate) fn break_asteroid_a(
     commands.entity(chunk).despawn();
     commands.trigger(Burst { world: id, position: to_vec2(position), velocity: to_vec2(velocity), direction: Vec2::X, style: DEBRIS });
 
-    // Only a claw has a storage to take it into
-    let twinkle = Twinkle { world: id, position: to_vec2(position) };
     let Some(material) = roll_yield(yields) else {
-        if storage.is_some() {
-            commands.trigger(twinkle);
-        }
         return;
     };
-    if let Some(storage) = storage && storage.add(material) {
-        commands.trigger(twinkle);
-        commands.trigger(Gain { world: id, position: to_vec2(position), amount: 1 });
-        return;
-    }
     let spawned = spawn_prefab(commands, asset_server, worlds, id, material.path(), position, angle, material);
     if let Some(spawned) = spawned {
         worlds.get(id).bodies[&spawned].borrow_mut().set_linear_velocity(velocity);

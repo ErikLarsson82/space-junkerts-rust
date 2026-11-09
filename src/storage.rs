@@ -1,47 +1,54 @@
 //! Raw materials are stored as counts, so astronauts and ship modules can carry the large amounts of them that
-//! things are built from. The handheld claw collects them, see tools.rs.
+//! things are built from. The handheld claw collects them, see tools.rs. Each material has room of its own, so a full
+//! hold of one doesn't keep out another.
 
 use bevy::prelude::*;
 
 use crate::physics::RawMaterial;
 
+/// How much of each raw material an astronaut can carry at the start
 pub(crate) const ASTRONAUT_CAPACITY: u32 = 6;
-/// How much more an astronaut can carry with each upgrade, see crafting.rs
+/// How much more of each raw material an astronaut can carry with each upgrade, see crafting.rs
 pub(crate) const ASTRONAUT_CAPACITY_PER_UPGRADE: u32 = 4;
+/// How much of each raw material a cargo module holds
 pub(crate) const CARGO_MODULE_CAPACITY: u32 = 30;
 
-/// How much of each raw material something carries. Every unit takes up the same room, and together they have to
-/// fit in the capacity.
+/// How much of each raw material something carries, and how much of each it has room for
 #[derive(Component, Debug)]
 pub(crate) struct RawStorage {
     /// By RawMaterial
     counts: [u32; RawMaterial::ALL.len()],
-    capacity: u32,
+    capacities: [u32; RawMaterial::ALL.len()],
 }
 
 impl RawStorage {
+    /// With room for `capacity` of each raw material
     pub(crate) fn new(capacity: u32) -> Self {
-        Self { counts: [0; RawMaterial::ALL.len()], capacity }
+        Self { counts: [0; RawMaterial::ALL.len()], capacities: [capacity; RawMaterial::ALL.len()] }
     }
 
     pub(crate) fn count(&self, material: RawMaterial) -> u32 {
         self.counts[material as usize]
     }
 
+    /// Of all the raw materials together
     pub(crate) fn total(&self) -> u32 {
         self.counts.iter().sum()
     }
 
-    pub(crate) fn capacity(&self) -> u32 {
-        self.capacity
+    pub(crate) fn capacity(&self, material: RawMaterial) -> u32 {
+        self.capacities[material as usize]
     }
 
+    /// Makes room for `by` more of each raw material
     pub(crate) fn grow(&mut self, by: u32) {
-        self.capacity += by;
+        for capacity in &mut self.capacities {
+            *capacity += by;
+        }
     }
 
-    pub(crate) fn is_full(&self) -> bool {
-        self.total() >= self.capacity
+    pub(crate) fn is_full(&self, material: RawMaterial) -> bool {
+        self.count(material) >= self.capacity(material)
     }
 
     /// Takes out up to `amount` units, and gives how many there were to take
@@ -65,7 +72,7 @@ impl RawStorage {
 
     /// Stores one unit, if there is room for it
     pub(crate) fn add(&mut self, material: RawMaterial) -> bool {
-        if self.is_full() {
+        if self.is_full(material) {
             return false;
         }
         self.counts[material as usize] += 1;

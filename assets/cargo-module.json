@@ -17,6 +17,53 @@
 					{
 						"center" : 
 						{
+							"x" : 0.1548151671886444,
+							"y" : 0.2122123241424561
+						},
+						"radius" : 0.1435372978448868
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "portal_to",
+							"string" : "cargo-module-layout"
+						}
+					],
+					"friction" : 0.2,
+					"name" : "portal_fixture",
+					"sensor" : true
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : 0.3238951861858368,
+							"y" : 0.3216255307197571
+						},
+						"radius" : 0.02969493530690670
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"bool" : true,
+							"name" : "power_indicator"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "power-indicator",
+					"sensor" : true
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
 							"x" : 0.4563258290290833,
 							"y" : -0.0007778191938996315
 						},
@@ -82,29 +129,6 @@
 				},
 				
 				{
-					"circle" : 
-					{
-						"center" : 
-						{
-							"x" : -0.2252252101898193,
-							"y" : -0.2288564145565033
-						},
-						"radius" : 0.1435372978448868
-					},
-					"customProperties" : 
-					[
-						
-						{
-							"name" : "portal_to",
-							"string" : "cargo-module-layout"
-						}
-					],
-					"friction" : 0.2,
-					"name" : "portal_fixture",
-					"sensor" : true
-				},
-				
-				{
 					"density" : 4,
 					"friction" : 0.2,
 					"name" : "cargo_module_fixture",
@@ -135,30 +159,6 @@
 					{
 						"center" : 
 						{
-							"x" : 0.2739628851413727,
-							"y" : 0.3243995308876038
-						},
-						"radius" : 0.02969493530690670
-					},
-					"customProperties" : 
-					[
-						
-						{
-							"bool" : true,
-							"name" : "power_indicator"
-						}
-					],
-					"density" : 1,
-					"friction" : 0.2,
-					"name" : "power-indicator",
-					"sensor" : true
-				},
-				
-				{
-					"circle" : 
-					{
-						"center" : 
-						{
 							"x" : 0,
 							"y" : -0.45
 						},
@@ -178,11 +178,11 @@
 				}
 			],
 			"linearVelocity" : 0,
-			"massData-I" : 0.3010932505130768,
+			"massData-I" : 0.3011709749698639,
 			"massData-center" : 
 			{
-				"x" : 0.0002831897872965783,
-				"y" : 0.0003340383118484169
+				"x" : 0.0003346241719555110,
+				"y" : 0.0003311808686703444
 			},
 			"massData-mass" : 2.689322233200073,
 			"name" : "cargo-module-body",
@@ -246,12 +246,12 @@
 				"x" : [ -0.5, 0.5, 0.5, -0.5 ],
 				"y" : [ -0.5, -0.5, 0.5, 0.5 ]
 			},
-			"file" : "1x/derelict-cargo-module.png",
+			"file" : "1x/cargo-module.png",
 			"filter" : 0,
 			"glDrawElements" : [ 0, 1, 2, 2, 3, 0 ],
 			"glTexCoordPointer" : [ 0.0, 0.0, 1, 0.0, 1, 1, 0.0, 1 ],
 			"glVertexPointer" : [ -0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5 ],
-			"name" : "image1",
+			"name" : "image0",
 			"opacity" : 0.5,
 			"scale" : 1
 		},
@@ -265,12 +265,12 @@
 				"x" : [ -0.5, 0.5, 0.5, -0.5 ],
 				"y" : [ -0.5, -0.5, 0.5, 0.5 ]
 			},
-			"file" : "1x/cargo-module.png",
+			"file" : "1x/derelict-cargo-module.png",
 			"filter" : 0,
 			"glDrawElements" : [ 0, 1, 2, 2, 3, 0 ],
 			"glTexCoordPointer" : [ 0.0, 0.0, 1, 0.0, 1, 1, 0.0, 1 ],
 			"glVertexPointer" : [ -0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5 ],
-			"name" : "image0",
+			"name" : "image1",
 			"opacity" : 0.5,
 			"scale" : 1
 		}

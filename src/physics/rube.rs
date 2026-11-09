@@ -195,8 +195,13 @@ pub(crate) fn circle_with(json: &Value, name: &str, value: &str) -> Option<(B2ve
 
 /// The centers of the circle fixtures of a json body with the custom property power_indicator, relative to the body
 pub(crate) fn power_indicators_json(json: &Value) -> impl Iterator<Item = B2vec2> + '_ {
+    marked_circles_json(json, "power_indicator")
+}
+
+/// The center of every circle fixture of a json body with the custom bool `property`, relative to the body
+pub(crate) fn marked_circles_json<'a>(json: &'a Value, property: &'a str) -> impl Iterator<Item = B2vec2> + 'a {
     json["fixture"].as_array().into_iter().flatten()
-        .filter(|fixture| json_custom_bool(fixture, "power_indicator"))
+        .filter(move |fixture| json_custom_bool(fixture, property))
         .filter_map(|fixture| Some(json_vec2(&fixture.get("circle")?["center"])))
 }
 

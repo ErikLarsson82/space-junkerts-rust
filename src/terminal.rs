@@ -16,7 +16,7 @@ use ratatui::{
     layout::{Constraint, Flex, Layout},
     style::{Style, Stylize},
     text::Line,
-    widgets::{Block, Gauge, LineGauge, Paragraph},
+    widgets::{Block, Gauge, Paragraph},
 };
 
 use crate::{
@@ -798,13 +798,13 @@ fn choose_in_terminals(
             }
             Task::MoveToModule => match carried.move_into(&mut stored) {
                 0 if carried.total() == 0 => "You carry no raw materials.".into(),
-                0 => "The ship module's storage is full.".into(),
+                0 => "The ship module has no room for what you carry.".into(),
                 moved => {
                     let position = world_to_meters(in_world.0, transform.translation.truncate());
-                    commands.trigger(Gain { world: in_world.0, position, amount: moved });
+                    commands.trigger(Gain { world: in_world.0, position, amount: moved, material: None });
                     // And on the outside of the module, for whoever watches it from where it floats
                     let position = world_to_meters(module_world.0, module_transform.translation.truncate());
-                    commands.trigger(Gain { world: module_world.0, position, amount: moved });
+                    commands.trigger(Gain { world: module_world.0, position, amount: moved, material: None });
                     format!("Moved {moved} to the ship module.")
                 }
             },
@@ -879,7 +879,7 @@ fn apply_upgrade(
         }
         Upgrade::Storage => {
             carried.grow(ASTRONAUT_CAPACITY_PER_UPGRADE);
-            format!("You can carry {} raw materials now.", carried.capacity())
+            format!("You can carry {} of each raw material now.", carried.capacity(RawMaterial::Metal))
         }
         Upgrade::Drill | Upgrade::Claw => format!("{} is at level {} of {} now.", upgrade.name(), level + 1, upgrade.max_level()),
     }
@@ -1075,29 +1075,19 @@ fn draw_inventory(mut tui: Mut<Tui>, title: &str, storage: Option<&RawStorage>) 
             return;
         };
 
-        let [materials_area, _, total_area] = Layout::vertical([
-            Constraint::Length(RawMaterial::ALL.len() as u16),
-            Constraint::Length(1),
-            Constraint::Length(3),
-        ])
-        .areas(inside);
-        let rows = Layout::vertical([Constraint::Length(1); RawMaterial::ALL.len()]).split(materials_area);
+        // A gauge for each material, out of the room there is for it
+        let rows = Layout::vertical([Constraint::Length(3); RawMaterial::ALL.len()]).split(inside);
         for (material, row) in RawMaterial::ALL.into_iter().zip(rows.iter()) {
-            let count = storage.count(material);
-            let gauge = LineGauge::default()
-                .filled_style(Style::new().cyan())
-                .ratio(count as f64 / storage.capacity() as f64)
-                .label(format!("{:<20}{count:>4}", material_name(material)));
+            let (count, capacity) = (storage.count(material), storage.capacity(material));
+            let full = storage.is_full(material);
+            let title = if full { format!("{} (full)", material_name(material)) } else { material_name(material).to_owned() };
+            let gauge = Gauge::default()
+                .block(Block::bordered().title(title))
+                .gauge_style(if full { Style::new().red() } else { Style::new().green() })
+                .ratio((count as f64 / capacity.max(1) as f64).min(1.))
+                .label(format!("{count} / {capacity}"));
             frame.render_widget(gauge, *row);
         }
-
-        let (total, capacity) = (storage.total(), storage.capacity());
-        let gauge = Gauge::default()
-            .block(Block::bordered().title(if storage.is_full() { "Storage (full)" } else { "Storage" }))
-            .gauge_style(if storage.is_full() { Style::new().red() } else { Style::new().green() })
-            .ratio(total as f64 / capacity as f64)
-            .label(format!("{total} / {capacity}"));
-        frame.render_widget(gauge, total_area);
     });
 }
 

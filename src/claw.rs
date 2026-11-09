@@ -1,6 +1,7 @@
 //! The claw module chomps up the small asteroids that drift into its jaws: it breaks up asteroid-c and asteroid-b
 //! into smaller ones, and asteroid-a into raw materials, see asteroids.rs. Not while they are still immune.
-//! Tethered to a cargo module it chomps metal and ice as well, and puts all it gets straight into the module's storage.
+//! Tethered or docked to a cargo module it takes in metal and ice as well, into the module's storage, once they are
+//! no longer immune, so what it chomps out of an asteroid-a is taken in a moment later.
 //! It has no inside to enter, so it has no battery of its own, and only chomps while something powers it.
 
 use bevy::prelude::*;
@@ -19,8 +20,8 @@ pub(crate) const CLAW_MODULE_PATH: &str = "assets/claw-module.json";
 const CHOMP_SPRITE: &str = "4x/claw-module-chomp.png";
 const IDLE_SPRITE: &str = "4x/claw-module.png";
 const CHOMP_SECONDS: f32 = 0.15;
-// What a chomped asteroid-a leaves behind, with the chance of each. Far more than the drill gets out of it.
-pub(crate) const CLAW_YIELD: [(RawMaterial, f32); 2] = [(RawMaterial::Metal, 0.8), (RawMaterial::Ice, 0.2)];
+// What a chomped asteroid-a leaves behind, with the chance of each. Ice as often as metal, as ice is needed for fuel.
+pub(crate) const CLAW_YIELD: [(RawMaterial, f32); 2] = [(RawMaterial::Metal, 0.5), (RawMaterial::Ice, 0.5)];
 
 #[derive(Component, Default)]
 #[require(UsesPower)]
@@ -41,7 +42,7 @@ fn chomp(
     mut claws: Query<(Entity, &InWorld, &mut ClawModule, &mut Sprite, Has<Powered>)>,
     mut holds: Query<&mut RawStorage, With<CargoModule>>,
     small_asteroids: Query<&AsteroidKind, Without<Immune>>,
-    raw_materials: Query<&RawMaterial>,
+    raw_materials: Query<&RawMaterial, Without<Immune>>,
 ) {
     for (claw, in_world, mut module, mut sprite, powered) in &mut claws {
         // The cargo module the claw is tethered to, if it is
@@ -71,17 +72,18 @@ fn chomp(
         let mut hold = hold.and_then(|hold| holds.get_mut(hold).ok());
         for entity in chomped {
             if let Ok(&kind) = small_asteroids.get(entity) {
-                break_asteroid(&mut commands, &asset_server, &mut worlds, in_world.0, entity, kind, &CLAW_YIELD, hold.as_deref_mut());
+                // What it breaks up into is immune for a moment, and taken in after that
+                break_asteroid(&mut commands, &asset_server, &mut worlds, in_world.0, entity, kind, &CLAW_YIELD);
             } else if let (Ok(&material), Some(hold)) = (raw_materials.get(entity), &mut hold) {
                 let world = worlds.get_mut(in_world.0);
-                // A body touching with more than one fixture is only taken in once. While the storage is full the
-                // jaws leave it be.
+                // A body touching with more than one fixture is only taken in once. While the storage of its
+                // material is full the jaws leave it be.
                 if !world.bodies.contains_key(&entity) || !hold.add(material) {
                     continue;
                 }
                 let position = to_vec2(world.bodies[&entity].borrow().get_position());
                 commands.trigger(Twinkle { world: in_world.0, position });
-                commands.trigger(Gain { world: in_world.0, position, amount: 1 });
+                commands.trigger(Gain { world: in_world.0, position, amount: 1, material: Some(material) });
                 world.remove(entity);
                 commands.entity(entity).despawn();
             }

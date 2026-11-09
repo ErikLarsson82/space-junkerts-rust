@@ -20,7 +20,7 @@ use super::{
     hits::{HitLog, attach_hit_log},
     rube::{
         RubeAction, RubeImage, add_docking_port, create_body, extension_ports, interactables_json, json_custom_bool,
-        json_f32, json_vec2, load_json, power_indicators_json, prefab_body_json, rube_derelict_image, rube_image,
+        json_f32, json_vec2, load_json, marked_circles_json, power_indicators_json, prefab_body_json, rube_derelict_image, rube_image,
     },
     to_b2, to_vec2,
 };
@@ -212,6 +212,9 @@ pub(crate) struct PhysicsWorld {
     pub(crate) interactables: Vec<InteractableDef>,
     /// Emptied by spawn_world
     pub(crate) spawns: Vec<Spawn>,
+    /// Where the raw material bars of the module round the world go, in world meters, see material_bars.rs. From the
+    /// circle fixtures with the custom bool raw_material_indicator. Emptied by spawn_world.
+    pub(crate) material_indicators: Vec<Vec2>,
     /// Where players spawn, if the world file has a spawn_player. Set by spawn_world.
     pub(crate) player_spawn: Option<(B2vec2, f32)>,
     /// Box around the positions of the bodies in the world file, in meters
@@ -243,6 +246,7 @@ impl PhysicsWorld {
 
         let mut interactables = Vec::new();
         let mut spawns = Vec::new();
+        let mut material_indicators = Vec::new();
         let mut area = Rect::EMPTY;
         for body_json in json["body"].as_array().into_iter().flatten() {
             let body_name = body_json["name"].as_str().unwrap_or_default();
@@ -272,6 +276,9 @@ impl PhysicsWorld {
                     interactables.push(interactable);
                 }
             }
+            for center in marked_circles_json(body_json, "raw_material_indicator") {
+                material_indicators.push(to_vec2(body.borrow().get_world_point(center)));
+            }
         }
 
         let debug_draw = attach_debug_draw(&world);
@@ -285,6 +292,7 @@ impl PhysicsWorld {
             links: Vec::new(),
             interactables,
             spawns,
+            material_indicators,
             player_spawn: None,
             area,
             backdrop: rube_image(&json),

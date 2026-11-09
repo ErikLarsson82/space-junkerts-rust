@@ -43,20 +43,27 @@
     
     {
       "class" : "fixture",
+      "displayName" : "raw_material_indicator",
+      "name" : "raw_material_indicator",
+      "type" : "bool"
+    },
+    
+    {
+      "class" : "fixture",
       "displayName" : "cargo",
       "name" : "cargo",
       "type" : "bool"
     },
     
     {
-      "class" : "body",
+      "class" : "fixture",
       "displayName" : "portal_to",
       "name" : "portal_to",
       "type" : "string"
     },
     
     {
-      "class" : "fixture",
+      "class" : "body",
       "displayName" : "portal_to",
       "name" : "portal_to",
       "type" : "string"
@@ -434,6 +441,34 @@
             [
               
               {
+                "bool" : true,
+                "name" : "raw_material_indicator"
+              }
+            ],
+            "density" : 1,
+            "friction" : 0.2,
+            "id" : 6,
+            "name" : "raw_materials_fixture",
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.3313961923122406,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ 0.2796458005905151 ],
+              "y" : [ -3.157313585281372 ]
+            }
+          },
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
                 "int" : 1,
                 "name" : "battery"
               }
@@ -480,8 +515,8 @@
             ],
             "vertices" : 
             {
-              "x" : [ 0.2454197406768799 ],
-              "y" : [ -3.162346839904785 ]
+              "x" : [ 3.204949140548706 ],
+              "y" : [ -0.4796440601348877 ]
             }
           },
           
@@ -511,34 +546,6 @@
             {
               "x" : [ 0.4793365001678467 ],
               "y" : [ -0.4761283397674561 ]
-            }
-          },
-          
-          {
-            "customProperties" : 
-            [
-              
-              {
-                "bool" : true,
-                "name" : "cargo"
-              }
-            ],
-            "density" : 1,
-            "friction" : 0.2,
-            "id" : 12,
-            "name" : "cargo_fixture",
-            "shapes" : 
-            [
-              
-              {
-                "radius" : 0.2619006335735321,
-                "type" : "circle"
-              }
-            ],
-            "vertices" : 
-            {
-              "x" : [ 3.154617309570312 ],
-              "y" : [ -0.4293118715286255 ]
             }
           },
           

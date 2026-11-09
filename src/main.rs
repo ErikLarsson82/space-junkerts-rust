@@ -19,6 +19,8 @@ mod enemy;
 mod interact;
 mod inventory;
 mod lights;
+mod module_hud;
+mod material_bars;
 mod particles;
 mod physics;
 mod pilot;
@@ -173,7 +175,7 @@ fn main() {
                 debug_menu::DebugMenuPlugin,
             )
         )
-        .add_plugins(ship_drill::ShipDrillPlugin)
+        .add_plugins((ship_drill::ShipDrillPlugin, material_bars::MaterialBarsPlugin, module_hud::ModuleHudPlugin))
         .add_systems(Startup, spawn_hud)
         // Before Update, so every system in Update sees the buttons pressed in this frame, and only in this frame
         .add_systems(PreUpdate, read_gamepads.after(InputSystems))

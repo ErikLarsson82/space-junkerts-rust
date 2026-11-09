@@ -406,7 +406,7 @@ fn build_ship_modules(
                 }
                 let (local, _) = placement((port.side, port.at), own);
                 let position = to_vec2(body.borrow().get_world_point(local));
-                commands.trigger(Gain { world: id, position, amount: 1 });
+                commands.trigger(Gain { world: id, position, amount: 1, material: Some(material) });
                 break;
             }
         }

@@ -21,18 +21,18 @@ use crate::{
 
 pub(crate) const ART: &str = "4x/battery-animation.png";
 pub(crate) const FRAME: UVec2 = UVec2::new(48, 52);
-// The first CHARGE_FRAMES go from full to nearly empty, and the EMPTY_FRAMES after them blink when it runs empty
-const CHARGE_FRAMES: usize = 8;
-const EMPTY_FRAMES: usize = 4;
-pub(crate) const FRAMES: u32 = (CHARGE_FRAMES + EMPTY_FRAMES) as u32;
+pub(crate) const SHEET: Sheet = Sheet { charge_frames: 8, empty_frames: 4 };
+pub(crate) const FRAMES: u32 = (SHEET.charge_frames + SHEET.empty_frames) as u32;
 // The blink plays this many times, and then it stays on the first frame of it
 const EMPTY_PLAYS: usize = 2;
 const EMPTY_FRAME_SECONDS: f32 = 0.15;
-const BLINK_SECONDS: f32 = (EMPTY_FRAMES * EMPTY_PLAYS) as f32 * EMPTY_FRAME_SECONDS;
 // How far its background is from the top left corner of the minimap, in pixels of the minimap
 const MARGIN: f32 = 6.;
 // The background round it, one pixel of the 1x art wider on every side
 const PADDING: f32 = 4.;
+/// Where the left edge and the bottom of its background are, in pixels of the minimap, for what goes under it
+pub(crate) const BATTERY_INDICATOR_LEFT: f32 = MARGIN;
+pub(crate) const BATTERY_INDICATOR_BOTTOM: f32 = MARGIN + FRAME.y as f32 + 2. * PADDING;
 const BACKGROUND_COLOR: Color = Color::srgb(0x30 as f32 / 255., 0x62 as f32 / 255., 0x30 as f32 / 255.);
 
 /// A player tried to use something that runs on its battery, and the battery is empty. Or the entity is an on-board
@@ -44,50 +44,76 @@ pub(crate) struct BatteryEmpty(pub(crate) Entity);
 #[derive(Message)]
 pub(crate) struct BatteryBlinked;
 
-/// How long ago a battery ran empty, while it is empty
-#[derive(Default)]
-struct EmptySeconds {
+/// The frames of a battery animation in a row: the first `charge_frames` go from full to nearly empty, and the
+/// `empty_frames` after them blink when it runs empty
+#[derive(Clone, Copy)]
+pub(crate) struct Sheet {
+    pub(crate) charge_frames: usize,
+    pub(crate) empty_frames: usize,
+}
+
+impl Sheet {
+    /// How long the blink takes, all its plays
+    fn blink_seconds(self) -> f32 {
+        (self.empty_frames * EMPTY_PLAYS) as f32 * EMPTY_FRAME_SECONDS
+    }
+}
+
+/// How long ago a battery ran empty, while it is empty, for an animation in `sheet`
+pub(crate) struct EmptySeconds {
+    sheet: Sheet,
     seconds: Option<f32>,
     /// The next blink makes no sound
     silent: bool,
 }
 
 impl EmptySeconds {
+    pub(crate) fn new(sheet: Sheet) -> Self {
+        Self { sheet, seconds: None, silent: false }
+    }
+
     /// As if it had blinked already, so a battery that is empty from the start doesn't blink
-    fn blinked() -> Self {
-        Self { seconds: Some(BLINK_SECONDS), silent: false }
+    pub(crate) fn blinked(sheet: Sheet) -> Self {
+        Self { seconds: Some(sheet.blink_seconds()), ..Self::new(sheet) }
     }
 
     /// Blinks without a sound if the battery is empty from the start, as the players' are
-    fn silent() -> Self {
-        Self { seconds: None, silent: true }
+    fn silent(sheet: Sheet) -> Self {
+        Self { silent: true, ..Self::new(sheet) }
     }
 
     /// Blinks again, unless it is still blinking
     fn restart(&mut self) {
-        if self.seconds.is_some_and(|seconds| seconds >= BLINK_SECONDS) {
+        if self.seconds.is_some_and(|seconds| seconds >= self.sheet.blink_seconds()) {
             self.seconds = None;
         }
     }
 
     /// The frame for a battery with `charge` out of `capacity`, `delta` seconds after the last one. Writes
-    /// BatteryBlinked as it starts blinking.
-    fn frame(&mut self, charge: u32, capacity: u32, delta: f32, blinked: &mut MessageWriter<BatteryBlinked>) -> usize {
+    /// BatteryBlinked to `blinked` as it starts blinking, if it is given one.
+    pub(crate) fn frame(
+        &mut self,
+        charge: u32,
+        capacity: u32,
+        delta: f32,
+        blinked: Option<&mut MessageWriter<BatteryBlinked>>,
+    ) -> usize {
+        let Sheet { charge_frames, empty_frames } = self.sheet;
         if charge > 0 {
             self.seconds = None;
             self.silent = false;
             // Can be over the capacity after the battery is put away, see Player::power
             let used = (1. - charge as f32 / capacity as f32).max(0.);
-            return ((used * CHARGE_FRAMES as f32) as usize).min(CHARGE_FRAMES - 1);
+            return ((used * charge_frames as f32) as usize).min(charge_frames - 1);
         }
         // Counts on while it is covered too, so it doesn't blink again later
-        if self.seconds.is_none() && !std::mem::take(&mut self.silent) {
+        if self.seconds.is_none() && !std::mem::take(&mut self.silent) && let Some(blinked) = blinked {
             blinked.write(BatteryBlinked);
         }
         let seconds = self.seconds.get_or_insert(0.);
         *seconds += delta;
         let step = (*seconds / EMPTY_FRAME_SECONDS) as usize;
-        CHARGE_FRAMES + if *seconds < BLINK_SECONDS { step % EMPTY_FRAMES } else { 0 }
+        charge_frames + if *seconds < self.sheet.blink_seconds() { step % empty_frames } else { 0 }
     }
 }
 
@@ -139,7 +165,7 @@ fn add_battery_indicators(
             BackgroundColor(BACKGROUND_COLOR),
             UiTargetCamera(parts.minimap),
         )).add_child(image).id();
-        commands.entity(player).insert(BatteryIndicator { node, image, empty_seconds: EmptySeconds::silent() });
+        commands.entity(player).insert(BatteryIndicator { node, image, empty_seconds: EmptySeconds::silent(SHEET) });
     }
 }
 
@@ -167,7 +193,7 @@ fn show_battery_charge(
         let covered = terminal.open || inventory.is_open();
         visibility.set_if_neq(if covered { Visibility::Hidden } else { Visibility::Inherited });
 
-        let frame = indicator.empty_seconds.frame(player.power as u32, player.capacity() as u32, time.delta_secs(), &mut blinked);
+        let frame = indicator.empty_seconds.frame(player.power as u32, player.capacity() as u32, time.delta_secs(), Some(&mut blinked));
         if let Some(atlas) = &mut image.texture_atlas
             && atlas.index != frame
         {
@@ -179,7 +205,7 @@ fn show_battery_charge(
 /// Every new on-board battery blinks when it runs empty, but not one that is empty from the start
 fn add_on_board_batteries(mut commands: Commands, batteries: Query<(Entity, &BatteryCharge), Added<BatteryCharge>>) {
     for (entity, charge) in &batteries {
-        let empty_seconds = if charge.0 == 0 { EmptySeconds::blinked() } else { default() };
+        let empty_seconds = if charge.0 == 0 { EmptySeconds::blinked(SHEET) } else { EmptySeconds::new(SHEET) };
         commands.entity(entity).insert(OnBoardBattery(empty_seconds));
     }
 }
@@ -200,7 +226,7 @@ fn show_on_board_charge(
     }
 
     for (charge, mut battery, mut sprite) in &mut batteries {
-        let frame = battery.0.frame(charge.0, ON_BOARD_CAPACITY, time.delta_secs(), &mut blinked);
+        let frame = battery.0.frame(charge.0, ON_BOARD_CAPACITY, time.delta_secs(), Some(&mut blinked));
         if let Some(atlas) = &mut sprite.texture_atlas
             && atlas.index != frame
         {

@@ -15,7 +15,6 @@ use bevy::prelude::*;
 use crate::{
     particles::{Burst, DEBRIS, ICE_BURST, METAL_BURST, PULVERIZED, ParticleStyle},
     physics::{self, PhysicsWorlds, RawMaterial, WorldId, spawn_prefab, to_b2, to_vec2},
-    storage::RawStorage,
     tools::{CHUNK_YIELD, DrillHits, break_asteroid_a},
 };
 
@@ -121,9 +120,8 @@ pub(crate) fn spawn_asteroid(
     Some(asteroid)
 }
 
-/// Breaks up an asteroid. An asteroid-a leaves a raw material picked by `yields`, into `storage` if there is one with
-/// room, see break_asteroid_a. A bigger one splits into smaller ones that fly apart, and is immune itself. Must not be
-/// called during a step.
+/// Breaks up an asteroid. An asteroid-a leaves a raw material picked by `yields`, see break_asteroid_a. A bigger one
+/// splits into smaller ones that fly apart. What it leaves is immune for a moment. Must not be called during a step.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn break_asteroid(
     commands: &mut Commands,
@@ -133,10 +131,9 @@ pub(crate) fn break_asteroid(
     asteroid: Entity,
     kind: AsteroidKind,
     yields: &[(RawMaterial, f32)],
-    storage: Option<&mut RawStorage>,
 ) {
     let Some((into, count)) = kind.splits_into() else {
-        break_asteroid_a(commands, asset_server, worlds, id, asteroid, yields, storage);
+        break_asteroid_a(commands, asset_server, worlds, id, asteroid, yields);
         return;
     };
     // Two things can break the same one in the same step
@@ -172,6 +169,10 @@ pub(crate) fn wear_away(commands: &mut Commands, worlds: &mut PhysicsWorlds, id:
     destroy(commands, worlds, id, entity, if material == RawMaterial::Ice { ICE_BURST } else { METAL_BURST });
 }
 
+/// A drill destroyed something, a small asteroid or ice or metal, for the sound of it, see audio.rs
+#[derive(Event)]
+pub(crate) struct DrillDestroyed;
+
 /// Destroys the body of `entity` and the entity, in a burst of `style` all around
 fn destroy(commands: &mut Commands, worlds: &mut PhysicsWorlds, id: WorldId, entity: Entity, style: ParticleStyle) {
     // Two drills can get the same one in the same step
@@ -185,6 +186,7 @@ fn destroy(commands: &mut Commands, worlds: &mut PhysicsWorlds, id: WorldId, ent
     worlds.get_mut(id).remove(entity);
     commands.entity(entity).despawn();
     commands.trigger(Burst { world: id, position, velocity, direction: Vec2::X, style });
+    commands.trigger(DrillDestroyed);
 }
 
 /// Ice and metal are what a drill wears away
@@ -220,7 +222,7 @@ fn break_on_hits(
         }
     }
     for (id, asteroid, kind) in broken {
-        break_asteroid(&mut commands, &asset_server, &mut worlds, id, asteroid, kind, &CHUNK_YIELD, None);
+        break_asteroid(&mut commands, &asset_server, &mut worlds, id, asteroid, kind, &CHUNK_YIELD);
     }
 }
 
