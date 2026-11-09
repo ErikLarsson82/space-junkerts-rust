@@ -318,6 +318,15 @@ impl Menu {
                 }
                 entries
             }
+            // A ship needs a cockpit to be piloted, see pilot.rs
+            Menu::OperationPanels => entries()
+                .map(|(name, command)| match command {
+                    Command::Open(Menu::Pilot) if !spacecraft.has(SpacecraftPart::Cockpit) => {
+                        (format!("{name} (needs cockpit)"), Command::Disabled)
+                    }
+                    _ => (name, command),
+                })
+                .collect(),
             Menu::Battery => {
                 let mut entries: Vec<_> = entries().collect();
                 if handcrank {
@@ -383,9 +392,9 @@ impl Menu {
                 ("Send fake distress call", Command::Do(Task::DistressCall)),
             ],
             Menu::Ship => &[
+                ("Operation Panels", Command::Open(Menu::OperationPanels)),
                 ("Build ship module", Command::Open(Menu::BuildShipModule)),
                 ("Space travel", Command::Open(Menu::SpaceTravel)),
-                ("Operation Panels", Command::Open(Menu::OperationPanels)),
             ],
             Menu::InventoryCategory => &[
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
@@ -574,7 +583,7 @@ impl TerminalScreen {
 }
 
 #[derive(Resource)]
-struct TerminalFonts(Arc<Fonts>);
+pub(crate) struct TerminalFonts(pub(crate) Arc<Fonts>);
 
 /// The ui node that shows a player's screen, see PlayerParts
 #[derive(Component)]

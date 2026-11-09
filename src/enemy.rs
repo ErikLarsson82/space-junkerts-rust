@@ -15,7 +15,7 @@ use crate::{
     derelict::Derelict,
     interact::Interactable,
     inventory::CargoInventory,
-    particles::{Burst, WRECKAGE, exhaust},
+    particles::{Burst, EXHAUST, WRECKAGE, exhaust},
     physics::{
         self, CARGO_MODULE_PATH, CargoModule, InWorld, PhysicsWorlds, UserData, WorldId, spawn_prefab, to_b2, to_vec2,
         turret_nozzles,
@@ -209,7 +209,7 @@ fn fly_enemy_ships(
             turn_towards(&mut body, enemy.heading, DOCILE_TURN_SPEED, delta);
             if enemy.drifting {
                 body.apply_force_to_center(to_b2(forward * mass * DOCILE_THRUST), true);
-                commands.trigger(exhaust(in_world.0, &body, forward));
+                commands.trigger(exhaust(in_world.0, &body, forward, EXHAUST));
             }
             let sees = |offset: &Vec2| offset.length() < SIGHT_RANGE && forward.angle_to(*offset).abs() < SIGHT_HALF_ANGLE;
             if astronauts.iter().any(|(offset, _)| sees(offset)) {
@@ -229,7 +229,7 @@ fn fly_enemy_ships(
             turn_towards(&mut body, facing(offset), HUNT_TURN_SPEED, delta);
             if offset.length() > HUNT_DISTANCE {
                 body.apply_force_to_center(to_b2(offset.normalize() * mass * HUNT_THRUST), true);
-                commands.trigger(exhaust(in_world.0, &body, offset.normalize()));
+                commands.trigger(exhaust(in_world.0, &body, offset.normalize(), EXHAUST));
             }
             let in_sights = offset.length() < FIRE_RANGE && forward.angle_to(offset).abs() < FIRE_HALF_ANGLE;
             if in_sights && hostile.burst_left == 0 && hostile.cooldown_seconds <= 0. && !assets.nozzles.is_empty() {

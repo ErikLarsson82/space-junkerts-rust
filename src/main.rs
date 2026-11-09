@@ -9,6 +9,7 @@ mod claw;
 mod construction;
 mod crafting;
 mod dash;
+mod debug_menu;
 mod derelict;
 mod drill_station;
 mod effects;
@@ -88,11 +89,12 @@ struct Controller(Entity);
 struct Sandbox(bool);
 
 /// Free mode, for getting things without playing for them: crafting and upgrades cost nothing, and a construction site
-/// is built as soon as it is placed. Works in every mode, toggled with P.
+/// is built as soon as it is placed. Works in every mode, toggled with P or in the debug menu, see debug_menu.rs.
 #[derive(Resource, Default)]
 struct FreeMode(bool);
 
-/// Free power: batteries don't drain, so tools, modules and sharing use up nothing. Works in every mode, toggled with O.
+/// Free power: batteries don't drain, so tools, modules and sharing use up nothing. Works in every mode, toggled with O
+/// or in the debug menu.
 #[derive(Resource, Default)]
 struct FreePower(bool);
 
@@ -165,6 +167,7 @@ fn main() {
                 generator::GeneratorPlugin,
                 ship_modules::ShipModulesPlugin,
                 lights::LightsPlugin,
+                debug_menu::DebugMenuPlugin,
             )
         )
         .add_systems(Startup, spawn_hud)
@@ -195,12 +198,13 @@ fn spawn_hud(mut commands: Commands, asset_server: Res<AssetServer>) {
 /// Fills in the ControllerInput of every player from its own controller
 fn read_gamepads(
     gamepads: Query<&Gamepad>,
-    mut players: Query<(&Controller, &mut ControllerInput, &terminal::TerminalScreen, &inventory::InventoryScreen)>,
+    mut players: Query<(&Controller, &mut ControllerInput, &player::Player, &terminal::TerminalScreen, &inventory::InventoryScreen)>,
     zoom: Res<camera::ZoomEnabled>,
+    debug_menu: Res<debug_menu::DebugMenu>,
 ) {
-    for (controller, mut controller_input, terminal, inventory) in &mut players {
-        // A disconnected controller leaves its player idle
-        let Ok(gamepad) = gamepads.get(controller.0) else {
+    for (controller, mut controller_input, player, terminal, inventory) in &mut players {
+        // A disconnected controller leaves its player idle, and so does player 1's while it works the debug menu
+        let Some(gamepad) = gamepads.get(controller.0).ok().filter(|_| !(debug_menu.open && player.number == 0)) else {
             *controller_input = ControllerInput::default();
             continue;
         };

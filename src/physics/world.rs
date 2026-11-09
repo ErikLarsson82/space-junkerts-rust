@@ -318,6 +318,22 @@ impl PhysicsWorld {
         closest
     }
 
+    /// Whether nothing solid is in the box that reaches `half_size` out from `center` each way, in meters
+    pub(crate) fn is_clear(&self, center: Vec2, half_size: Vec2) -> bool {
+        let mut clear = true;
+        let aabb = B2AABB { lower_bound: to_b2(center - half_size), upper_bound: to_b2(center + half_size) };
+        let callback = |fixture: FixturePtr<UserData>| {
+            if fixture.borrow().is_sensor() {
+                return true;
+            }
+            clear = false;
+            // Stops looking
+            false
+        };
+        self.world.borrow().query_aabb(callback, aabb);
+        clear
+    }
+
     pub(crate) fn is_holding(&self, entity: Entity) -> bool {
         self.grips.contains_key(&entity)
     }

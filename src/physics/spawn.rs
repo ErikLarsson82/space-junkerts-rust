@@ -9,7 +9,7 @@ use crate::{
     generator::Generator,
     Sandbox,
     power::{UsesPower, spawn_power_indicator},
-    ship_modules::ExtensionPorts,
+    ship_modules::{ExtensionPorts, Prebuilt, ShipModuleType, Side},
     claw::{CLAW_MODULE_PATH, ClawModule},
     interact::{self, Action},
     lights,
@@ -61,6 +61,25 @@ const START_CLAW_MODULE_OFFSET: Vec2 = Vec2::new(-1.5, -0.3);
 // In sandbox mode a second cargo module floats this far from the first, relative to it, in meters: north of it, with
 // its south port a little off the first one's north port, so the two can be nudged together and docked
 const SECOND_CARGO_MODULE_OFFSET: Vec2 = Vec2::new(0.1, 1.4);
+// In sandbox mode three ships float in a row below the players, from the player spawn point, in meters, to try out how
+// they fly: a cargo module alone, which can't be piloted, one with a cockpit, which creeps along, and one with a
+// cockpit, an engine and ice for it, which is fast. With the modules built on its ports, and the ice it holds.
+const SANDBOX_SHIPS: [(Vec2, ShipBuild); 3] = [
+    (Vec2::new(-1.5, -5.7), (&[], 0)),
+    (Vec2::new(1., -5.7), (&[(Side::North, ShipModuleType::Cockpit)], 0)),
+    (Vec2::new(3.5, -5.7), FLYABLE_SHIP),
+];
+
+/// A ship built on a cargo module: the modules on its ports, by the side of the port, and the ice it holds
+pub(crate) type ShipBuild = (&'static [(Side, ShipModuleType)], u32);
+
+/// A ship that flies well: a cargo module with a cockpit, an engine and ice for it, see pilot.rs
+pub(crate) const FLYABLE_SHIP: ShipBuild = (&[(Side::North, ShipModuleType::Cockpit), (Side::South, ShipModuleType::Engine)], 10);
+// How far a ship built on a cargo module reaches from its middle each way, at most, in meters. With a cockpit and
+// an engine it is about 4 m long.
+pub(crate) const SHIP_HALF_SIZE: Vec2 = Vec2::new(1., 2.5);
+// A free spot is looked for this many times before just any spot will do
+const FREE_SPOT_TRIES: usize = 50;
 // Where one of each raw material is at the start, from the player spawn point, in meters. Above where the players spawn.
 const START_RAW_MATERIAL_OFFSETS: [(RawMaterial, Vec2); 2] = [
     (RawMaterial::Metal, Vec2::new(0.5, 1.)),
@@ -166,12 +185,42 @@ fn spawn_deep_space(
             let at = position + to_b2(offset);
             spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, ASTEROID_A_PATH, at, 0., AsteroidA);
         }
+        for (offset, build) in SANDBOX_SHIPS {
+            spawn_ship(&mut commands, &asset_server, &mut worlds, position + to_b2(offset), build);
+        }
     }
     // The claw module is there in every mode
     if let Some((position, _)) = worlds.get(WorldId::DEEP_SPACE).player_spawn {
         let at = position + to_b2(START_CLAW_MODULE_OFFSET);
         spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CLAW_MODULE_PATH, at, 0., ClawModule::default());
     }
+}
+
+/// Spawns a ship in deep space at `at`, upright: a cargo module with the modules of `build` built on its ports right
+/// away, see Prebuilt, and the ice of `build` in its storage
+pub(crate) fn spawn_ship(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    worlds: &mut PhysicsWorlds,
+    at: B2vec2,
+    (modules, ice): ShipBuild,
+) -> Option<Entity> {
+    let mut storage = RawStorage::new(CARGO_MODULE_CAPACITY);
+    for _ in 0..ice {
+        storage.add(RawMaterial::Ice);
+    }
+    let ship = (CargoModule, storage, Prebuilt(modules.to_vec()));
+    spawn_prefab(commands, asset_server, worlds, WorldId::DEEP_SPACE, CARGO_MODULE_PATH, at, 0., ship)
+}
+
+/// A random place in deep space, away from its edge, with nothing solid within `half_size` of it each way, in meters.
+/// Just a random place if no free one turns up.
+pub(crate) fn free_spot(worlds: &PhysicsWorlds, half_size: Vec2) -> B2vec2 {
+    let world = worlds.get(WorldId::DEEP_SPACE);
+    let area = world.area.inflate(-SPAWN_MARGIN);
+    let random_place = || area.min + area.size() * Vec2::new(fastrand::f32(), fastrand::f32());
+    let place = (0..FREE_SPOT_TRIES).map(|_| random_place()).find(|place| world.is_clear(*place, half_size));
+    to_b2(place.unwrap_or_else(random_place))
 }
 
 /// Creates the entities of a world: a backdrop, and whatever its spawn points ask for

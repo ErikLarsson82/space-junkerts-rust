@@ -106,7 +106,7 @@ fn minimap_viewport(number: usize) -> Viewport {
     }
 }
 
-/// The right stick of any player zooms the main view, while zoom is turned on with Z
+/// The right stick of any player zooms the main view, while zoom is turned on in the debug menu, see debug_menu.rs
 fn handle_zoom(
     mut projection: Single<&mut Projection, With<CameraMarker>>,
     players: Query<&ControllerInput>,
@@ -119,16 +119,6 @@ fn handle_zoom(
         let scale = (ortho.scale * factor).clamp(ZOOM_MIN, ZOOM_MAX);
         ortho.scale = scale;
     }
-}
-
-fn toggle_zoom(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut zoom: ResMut<ZoomEnabled>,
-) {
-    if !keys.just_pressed(KeyCode::KeyZ) {
-        return;
-    }
-    zoom.enabled = !zoom.enabled
 }
 
 /// West switches a player's minimap to its next zoom level, and from the farthest back to the closest
@@ -276,7 +266,6 @@ impl Plugin for CameraPlugin {
                 // Before zooming, so a zoom in the frame it switches is kept
                 update_main_view.before(handle_zoom),
                 handle_zoom,
-                toggle_zoom,
                 zoom_minimaps,
                 show_gizmos_in_every_world,
             ));

@@ -146,8 +146,20 @@ const STUN_SPLASH: ParticleStyle = ParticleStyle {
     z: IN_FRONT_Z,
 };
 
+/// A thin puff from the maneuvering jets of a ship without an engine, now and then while they push it. Burst the
+/// opposite way of the push.
+pub(crate) const JET_EXHAUST: ParticleStyle = ParticleStyle {
+    count: (1, 1),
+    colors: &[DARK, LIGHT],
+    speed: (0.5, 1.2),
+    spread: 0.15,
+    seconds: (0.15, 0.35),
+    drag: 0.9,
+    z: BEHIND_Z,
+};
+
 /// Exhaust from the back of a ship, each step its thrusters push it. Burst the opposite way of the push.
-const EXHAUST: ParticleStyle = ParticleStyle {
+pub(crate) const EXHAUST: ParticleStyle = ParticleStyle {
     count: (0, 2),
     colors: &[DARK, LIGHT, LIGHTEST],
     speed: (1., 2.5),
@@ -168,9 +180,9 @@ pub(crate) struct Burst {
     pub(crate) style: ParticleStyle,
 }
 
-/// Exhaust from a ship whose thrusters push it `direction`, out of the back of its hull, wherever that is the way the
-/// ship is pushed. Behind the ship, so a little of it is hidden under the hull.
-pub(crate) fn exhaust(world: WorldId, ship: &B2body<UserData>, direction: Vec2) -> Burst {
+/// Exhaust in `style` from a ship whose thrusters push it `direction`, out of the back of its hull, wherever that is
+/// the way the ship is pushed. Behind the ship, so a little of it is hidden under the hull.
+pub(crate) fn exhaust(world: WorldId, ship: &B2body<UserData>, direction: Vec2, style: ParticleStyle) -> Burst {
     let center = to_vec2(ship.get_world_center());
     // From well behind the ship towards its middle, the first fixture of its own that the ray meets is the back of it
     let input = B2rayCastInput { p1: to_b2(center - direction * HULL_SEARCH), p2: to_b2(center), max_fraction: 1. };
@@ -196,7 +208,7 @@ pub(crate) fn exhaust(world: WorldId, ship: &B2body<UserData>, direction: Vec2) 
         position: center - direction * HULL_SEARCH * (1. - nearest),
         velocity: to_vec2(ship.get_linear_velocity()),
         direction: -direction,
-        style: EXHAUST,
+        style,
     }
 }
 

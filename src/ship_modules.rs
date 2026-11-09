@@ -261,6 +261,38 @@ impl ExtensionPorts {
         port.state = PortState::Building { module, delivered: vec![0; module.cost().len()], blueprint: None };
         true
     }
+
+    /// Puts a blueprint of `module` that has all it needs on the port on `side`, so it is built right away
+    fn start_built(&mut self, side: Side, module: ShipModuleType) -> bool {
+        let Some(index) = self.ports.iter().position(|port| port.side == side) else {
+            return false;
+        };
+        if !self.start(index, module) {
+            return false;
+        }
+        if let PortState::Building { delivered, .. } = &mut self.ports[index].state {
+            *delivered = module.cost().iter().map(|(_, needed)| *needed).collect();
+        }
+        true
+    }
+}
+
+/// Ship modules to build on the ports of a new module right away, by the side of the port, as for the ships sandbox
+/// mode starts with. Gone once they are started.
+#[derive(Component)]
+pub(crate) struct Prebuilt(pub(crate) Vec<(Side, ShipModuleType)>);
+
+/// Starts the prebuilt modules of every new module, as blueprints with all they need, so build_ship_modules builds
+/// them in the same frame
+fn start_prebuilt(mut commands: Commands, mut ships: Query<(Entity, &Prebuilt, &mut ExtensionPorts)>) {
+    for (ship, prebuilt, mut ports) in &mut ships {
+        for &(side, module) in &prebuilt.0 {
+            if !ports.start_built(side, module) {
+                warn!("No free {} port to build a {} on", side.name().to_lowercase(), module.name().to_lowercase());
+            }
+        }
+        commands.entity(ship).remove::<Prebuilt>();
+    }
 }
 
 /// A drill module, docked to a ship module. It doesn't drill yet.
@@ -627,7 +659,7 @@ impl Plugin for ShipModulesPlugin {
             .add_systems(Startup, load_docking_ports)
             .add_systems(
                 Update,
-                (build_ship_modules, scan_docking_ports, dock_ships, place_blueprints).chain().before(physics::sync_bodies),
+                (start_prebuilt, build_ship_modules, scan_docking_ports, dock_ships, place_blueprints).chain().before(physics::sync_bodies),
             )
             .add_systems(Update, flash_ports.after(dock_ships));
     }
