@@ -107,10 +107,12 @@ const NATIVE: Vec2 = Vec2::new(2560., 1440.);
 // The HUD covers this much of the right side of the 4x canvas
 const HUD_WIDTH: f32 = 640.;
 
+
 fn main() {
     let sandbox = std::env::args().any(|arg| arg == "--sandbox");
     // No music or sound effects, turned on with `cargo run -- --mute`
     let volume = if std::env::args().any(|arg| arg == "--mute") { Volume::SILENT } else { Volume::Linear(1.) };
+
     App::new()
         // Before the plugins, so their Startup systems can tell
         .insert_resource(Sandbox(sandbox))

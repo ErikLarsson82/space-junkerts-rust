@@ -1,4 +1,7 @@
-use std::f32::consts::{PI, TAU};
+use std::{
+    f32::consts::{PI, TAU},
+    rc::Rc,
+};
 
 use bevy::prelude::*;
 
@@ -29,6 +32,9 @@ const HANDHELD_CAPACITY_FACTOR: u16 = 4;
 
 // Acceleration at full stick while floating, in m/s^2
 pub(crate) const PLAYER_THRUST: f32 = 4.;
+// Astronauts holding on to the same body push this many times as hard each, so a module that one can hardly move,
+// two can. Never so hard that it goes faster than an astronaut on its own, see drive_players.
+const TEAM_THRUST_FACTOR: f32 = 4.;
 // Angle from "right" to the direction the astronaut faces in the sprite art (0 = drawn facing right)
 const PLAYER_FACING: f32 = 0.;
 // Fastest the player turns towards where it aims, in rad/s
@@ -411,12 +417,22 @@ pub(crate) fn drive_players(
     time: Res<Time>,
 ) {
     for (entity, in_world, controller_input, dash) in &players {
-        let Some(body) = worlds.get(in_world.0).bodies.get(&entity) else {
+        let world = worlds.get(in_world.0);
+        let Some(body) = world.bodies.get(&entity) else {
             continue;
         };
+        let mass = body.borrow().get_mass();
+        let mut force = controller_input.movement * mass * PLAYER_THRUST;
+        // Two or more holding on to the same body pull together, each its share of moving all of them along
+        if let Some((held, holders)) = world.held_with(entity)
+            && holders >= 2
+            && !Rc::ptr_eq(held, body)
+        {
+            let together = held.borrow().get_mass() + holders as f32 * mass;
+            let fastest = controller_input.movement.length() * together / holders as f32 * PLAYER_THRUST;
+            force = (force * TEAM_THRUST_FACTOR).clamp_length_max(fastest);
+        }
         let mut body = body.borrow_mut();
-
-        let force = controller_input.movement * body.get_mass() * PLAYER_THRUST;
         body.apply_force_to_center(to_b2(force), true);
 
         // Turns to face where the player aims, and stops turning when it lets go of the stick. Much faster while a

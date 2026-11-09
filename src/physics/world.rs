@@ -322,6 +322,12 @@ impl PhysicsWorld {
         self.grips.contains_key(&entity)
     }
 
+    /// The body `entity` holds on to, and how many hold on to it, `entity` too. None while it holds on to nothing.
+    pub(crate) fn held_with(&self, entity: Entity) -> Option<(&BodyPtr<UserData>, usize)> {
+        let held = &self.grips.get(&entity)?.held;
+        Some((held, self.grips.values().filter(|grip| Rc::ptr_eq(&grip.held, held)).count()))
+    }
+
     /// Makes the body of `entity` hold on to the first thing on the way from one point to another.
     /// It can still turn around the point it holds on to.
     pub(crate) fn grab(&mut self, entity: Entity, from: B2vec2, to: B2vec2) {

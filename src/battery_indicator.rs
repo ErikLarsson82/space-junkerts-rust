@@ -12,6 +12,7 @@ use bevy::prelude::*;
 
 use crate::{
     camera::MINIMAP_SIZE,
+    derelict,
     interact::{BatteryCharge, ON_BOARD_CAPACITY},
     inventory::InventoryScreen,
     player::{Player, PlayerParts},
@@ -216,7 +217,8 @@ impl Plugin for BatteryIndicatorPlugin {
             .add_message::<BatteryBlinked>()
             .add_systems(Update, (
                 (add_battery_indicators, show_battery_charge).chain(),
-                (add_on_board_batteries, show_on_board_charge).chain(),
+                // After a derelict's battery is emptied, so it is empty from the start and doesn't blink
+                (add_on_board_batteries, show_on_board_charge).chain().after(derelict::empty_derelict_batteries),
             ));
     }
 }

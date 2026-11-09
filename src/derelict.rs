@@ -23,7 +23,7 @@ pub(crate) struct ModuleArt {
 
 /// Empties the on-board batteries inside a module as it becomes derelict. Before power is handed out, so a derelict
 /// never runs on the charge its battery would otherwise start with.
-fn empty_derelict_batteries(
+pub(crate) fn empty_derelict_batteries(
     derelicts: Query<&Children, Added<Derelict>>,
     portals: Query<&Interactable>,
     mut batteries: Query<(&InWorld, &mut BatteryCharge)>,
