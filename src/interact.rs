@@ -16,7 +16,7 @@ use crate::{
     inventory::{CargoInventory, InventoryScreen},
     power::Powered,
     stun::{self, Stunned},
-    terminal::TerminalScreen,
+    terminal::{Handcrank, TerminalScreen},
 };
 
 const CROSSHAIR_SPRITE: &str = "4x/crosshair.png";
@@ -436,6 +436,7 @@ pub(crate) fn interact(
     interactables: Query<(&Interactable, &InWorld, &GlobalTransform, Option<&ChildOf>), Without<Player>>,
     mut deposits: MessageWriter<DepositRequested>,
     powered: Query<(), With<Powered>>,
+    handcranks: Query<(), With<Handcrank>>,
     stunned: Query<&Stunned>,
 ) {
     for (entity, player, controller_input, mut focus, mut in_world, mut terminal, mut inventory) in &mut players {
@@ -490,11 +491,13 @@ pub(crate) fn interact(
             }
             Action::Battery(_) => {
                 stop(&worlds, entity, in_world.0);
-                terminal.open_battery(target);
+                let module = module_around(&interactables, in_world.0);
+                terminal.open_battery(target, module.is_some_and(|module| handcranks.contains(module)));
             }
             Action::Terminal => {
                 stop(&worlds, entity, in_world.0);
-                terminal.open_terminal(module_around(&interactables, in_world.0));
+                let module = module_around(&interactables, in_world.0);
+                terminal.open_terminal(module, module.is_some_and(|module| handcranks.contains(module)));
             }
             Action::Deposit => {
                 // A deposit is a child of its construction site

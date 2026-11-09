@@ -70,6 +70,9 @@ struct ControllerInput {
     ship_turn: f32,
     /// While piloting a ship: right stick up, 0 to 1, how hard to fire its thrusters
     ship_thrust: f32,
+    /// While handcranking, see terminal.rs: the left and right sticks, which turn its handles round
+    crank_left: Vec2,
+    crank_right: Vec2,
 }
 
 /// The gamepad entity that controls a player. It stays on the player while the controller is disconnected,
@@ -200,7 +203,7 @@ fn read_gamepads(
             continue;
         };
         let menu_open = terminal.open || inventory.is_open();
-        *controller_input = read_gamepad(gamepad, menu_open, terminal.piloted().is_some(), zoom.enabled);
+        *controller_input = read_gamepad(gamepad, menu_open, terminal.piloted().is_some(), terminal.cranking(), zoom.enabled);
     }
 }
 
@@ -209,8 +212,9 @@ fn stick(position: Vec2) -> Vec2 {
     if position.length() < STICK_DEADZONE { Vec2::ZERO } else { position }
 }
 
-/// `menu_open` is true while a terminal or an inventory is open, and `piloting` while that terminal pilots a ship
-fn read_gamepad(gamepad: &Gamepad, menu_open: bool, piloting: bool, zoom_enabled: bool) -> ControllerInput {
+/// `menu_open` is true while a terminal or an inventory is open, `piloting` while that terminal pilots a ship, and
+/// `cranking` while it turns a handcrank
+fn read_gamepad(gamepad: &Gamepad, menu_open: bool, piloting: bool, cranking: bool, zoom_enabled: bool) -> ControllerInput {
     let mut input = ControllerInput {
         menu_move: IVec2::new(
             gamepad.just_pressed(GamepadButton::DPadRight) as i32 - gamepad.just_pressed(GamepadButton::DPadLeft) as i32,
@@ -230,6 +234,11 @@ fn read_gamepad(gamepad: &Gamepad, menu_open: bool, piloting: bool, zoom_enabled
             let right_stick = stick(gamepad.right_stick());
             input.ship_turn = -right_stick.x;
             input.ship_thrust = right_stick.y.max(0.);
+        }
+        // Without the deadzone, the handcrank has a reach of its own
+        if cranking {
+            input.crank_left = gamepad.left_stick();
+            input.crank_right = gamepad.right_stick();
         }
         return input;
     }

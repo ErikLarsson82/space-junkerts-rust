@@ -1,6 +1,10 @@
 //! The screen of a terminal, drawn with ratatui on top of the minimap
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    f32::consts::{PI, TAU},
+    sync::Arc,
+};
 
 use bevy::{ecs::system::SystemParam, prelude::*, ui::widget::NodeImageMode};
 use bevy_tui_texture::{
@@ -51,6 +55,17 @@ const RECHARGE_RADIUS: f32 = 2.;
 // An astronaut's battery charges to full from an on-board battery in this long, however much it needs, see FullCharge
 const FULL_CHARGE_SECONDS: f32 = 1.5;
 const RECHARGE_COLOR: Color = Color::srgba(0x9b as f32 / 255., 0xbc as f32 / 255., 0x0f as f32 / 255., 0.6);
+// The handcrank has a handle for each stick, and its dynamo turns as fast as the slower of them, up to
+// CRANK_MAX_TURNS_PER_SECOND. Each turn of the dynamo puts CHARGE_PER_TURN into the on-board battery, so at full pace
+// it fills from empty in a minute.
+const CHARGE_PER_TURN: f32 = 4.;
+const CRANK_MAX_TURNS_PER_SECOND: f32 = 2.;
+// A stick turns its handle while it is pushed out at least this far
+const CRANK_REACH: f32 = 0.7;
+// How quickly a handle's speed follows the stick, so the jerks of a stick even out, and how quickly a handle that is
+// let go of slows down, in seconds
+const CRANK_SMOOTH_SECONDS: f32 = 0.3;
+const CRANK_SPIN_DOWN_SECONDS: f32 = 0.5;
 
 /// A list of choices on the screen
 #[derive(Clone, Copy, PartialEq)]
@@ -58,6 +73,8 @@ enum Menu {
     Root,
     /// The screen of an on-board battery, see TerminalScreen::battery
     Battery,
+    /// All options that have to do with inventory
+    InventoryCategory,
     /// What the player carries. Has no entries, back returns from it.
     AstronautInventory,
     /// What the ship module the terminal is in stores, see TerminalScreen::module
@@ -84,11 +101,16 @@ enum Menu {
     SpaceTravel,
     /// Starts and stops the generator of the module the terminal is in, and shows how far along it is, see generator.rs
     Generator,
-    /// Only says the astronaut is handcranking. Has no entries, back stops it.
+    /// Charges the on-board battery of the module the astronaut is in for as long as it is open, see
+    /// handcrank_batteries. Has no entries, back stops it.
     Handcrank,
     /// Recharges the batteries of the astronauts outside round the module the terminal is in, from its on-board battery,
     /// for as long as it is open, see recharge_astronauts. Has no entries, back stops it.
     Recharge,
+    /// Category for everything regarding this particular ship (and all docked modules)
+    Ship,
+    /// Every "station" or Panel one astronaut can operate, ie piloting the ship or cranking a shaft
+    OperationPanels,
 }
 
 /// Which battery is being charged, from the other one
@@ -254,15 +276,15 @@ impl Menu {
     /// The entries of the menu, made up as the game goes for the ones that change
     fn current_entries(
         self,
-        sandbox: bool,
         views: &Views,
         module: ModuleKind,
         spacecraft: &Spacecraft,
         fuel: Fuel,
         ports: Option<&ExtensionPorts>,
         ship_ports: &[ShipPorts],
+        handcrank: bool,
     ) -> Vec<(String, Command)> {
-        let entries = || self.entries(sandbox).iter().map(|(name, command)| (name.to_string(), *command));
+        let entries = || self.entries().iter().map(|(name, command)| (name.to_string(), *command));
         match self {
             // A derelict can't be watched until it has power
             Menu::Camera => views.options.iter()
@@ -287,11 +309,21 @@ impl Menu {
                     _ => None,
                 };
                 let can = |can: bool, task: Task| if can { Command::Do(task) } else { Command::Disabled };
-                vec![
+                let mut entries = vec![
                     ("Start generator".to_owned(), can(running == Some(false), Task::RunGenerator(true))),
                     ("Stop generator".to_owned(), can(running == Some(true), Task::RunGenerator(false))),
-                    ("Handcrank".to_owned(), Command::Open(Menu::Handcrank)),
-                ]
+                ];
+                if handcrank {
+                    entries.push(("Handcrank".to_owned(), Command::Open(Menu::Handcrank)));
+                }
+                entries
+            }
+            Menu::Battery => {
+                let mut entries: Vec<_> = entries().collect();
+                if handcrank {
+                    entries.push(("Handcrank".to_owned(), Command::Open(Menu::Handcrank)));
+                }
+                entries
             }
             // The free ports of every module of the ship, and the blueprints on them. Only a free port can get one.
             Menu::BuildShipModule => {
@@ -341,37 +373,31 @@ impl Menu {
 
 impl Menu {
     /// The entries from the top, with what each one does. The example entries are only there in sandbox mode.
-    fn entries(self, sandbox: bool) -> &'static [(&'static str, Command)] {
+    fn entries(self) -> &'static [(&'static str, Command)] {
         match self {
-            Menu::Root if sandbox => &[
-                ("Pilot ship", Command::Open(Menu::Pilot)),
-                ("Craft item", Command::Open(Menu::Craft)),
-                ("Upgrade astronaut", Command::Open(Menu::Upgrade)),
-                ("Build ship module", Command::Open(Menu::BuildShipModule)),
-                ("Docking", Command::Open(Menu::Docking)),
-                ("Space travel", Command::Open(Menu::SpaceTravel)),
-                ("Recharge astronauts", Command::Open(Menu::Recharge)),
-                ("Generator", Command::Open(Menu::Generator)),
-                ("Camera", Command::Open(Menu::Camera)),
-                ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
-                ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
-                ("Move materials to ship module", Command::Do(Task::MoveToModule)),
+            Menu::Root => &[
+                ("Ship", Command::Open(Menu::Ship)),
+                ("Inventory management", Command::Open(Menu::InventoryCategory)),
+                ("Craft handheld item", Command::Open(Menu::Craft)),
+                ("Upgrade handheld equipment", Command::Open(Menu::Upgrade)),
                 ("Send fake distress call", Command::Do(Task::DistressCall)),
             ],
-            Menu::Root => &[
-                ("Pilot ship", Command::Open(Menu::Pilot)),
-                ("Craft item", Command::Open(Menu::Craft)),
-                ("Upgrade", Command::Open(Menu::Upgrade)),
+            Menu::Ship => &[
                 ("Build ship module", Command::Open(Menu::BuildShipModule)),
-                ("Docking", Command::Open(Menu::Docking)),
                 ("Space travel", Command::Open(Menu::SpaceTravel)),
-                ("Recharge astronauts", Command::Open(Menu::Recharge)),
-                ("Generator", Command::Open(Menu::Generator)),
-                ("Camera", Command::Open(Menu::Camera)),
+                ("Operation Panels", Command::Open(Menu::OperationPanels)),
+            ],
+            Menu::InventoryCategory => &[
                 ("Astronaut inventory", Command::Open(Menu::AstronautInventory)),
                 ("Ship module inventory", Command::Open(Menu::ModuleInventory)),
                 ("Move materials to ship module", Command::Do(Task::MoveToModule)),
-                ("Send fake distress call", Command::Do(Task::DistressCall)),
+            ],
+            Menu::OperationPanels => &[
+                ("Pilot ship", Command::Open(Menu::Pilot)),
+                ("Docking", Command::Open(Menu::Docking)),
+                ("Recharge astronauts", Command::Open(Menu::Recharge)),
+                ("Generator", Command::Open(Menu::Generator)),
+                ("Camera", Command::Open(Menu::Camera)),                
             ],
             Menu::Upgrade => &[
                 ("Additional equipment slot", Command::Do(Task::Upgrade(Upgrade::EquipmentSlot))),
@@ -429,7 +455,69 @@ pub(crate) struct TerminalScreen {
     charge_due: f32,
     /// How the last task went, shown under the menu until the player does something else
     message: Option<String>,
+    /// The module the panel is in has a Handcrank
+    handcrank: bool,
+    /// While handcranking
+    crank: Crank,
 }
+
+/// One of the two handles of the handcrank, turned round by a stick
+#[derive(Default, Clone, Copy)]
+struct CrankHandle {
+    /// Which way the stick pointed last frame, in radians, while it was pushed out far enough
+    stick: Option<f32>,
+    /// How far the handle has turned, in radians, counterclockwise
+    angle: f32,
+    /// How fast it turns, in rad/s counterclockwise
+    speed: f32,
+}
+
+impl CrankHandle {
+    /// Follows `stick` round for `seconds`. Let go of, the handle spins down.
+    fn turn(&mut self, stick: Vec2, seconds: f32) {
+        if seconds <= 0. {
+            return;
+        }
+        if stick.length() < CRANK_REACH {
+            self.stick = None;
+            self.speed *= (-seconds / CRANK_SPIN_DOWN_SECONDS).exp();
+            self.angle += self.speed * seconds;
+            return;
+        }
+        let at = stick.to_angle();
+        // The shortest way round from where it was, as a stick can't go half a turn in a frame
+        let delta = self.stick.map_or(0., |last| (at - last + PI).rem_euclid(TAU) - PI);
+        self.stick = Some(at);
+        self.angle += delta;
+        let follow = 1. - (-seconds / CRANK_SMOOTH_SECONDS).exp();
+        self.speed += (delta / seconds - self.speed) * follow;
+    }
+
+    /// Either way round, so jiggling a stick back and forth evens out to nothing
+    fn turns_per_second(&self) -> f32 {
+        self.speed.abs() / TAU
+    }
+}
+
+/// The handcrank an astronaut is turning: a handle for each stick, and the charge it has made that is less than a
+/// whole unit yet
+#[derive(Default, Clone, Copy)]
+struct Crank {
+    left: CrankHandle,
+    right: CrankHandle,
+    due: f32,
+}
+
+impl Crank {
+    /// How fast the dynamo turns: as fast as the slower handle, up to CRANK_MAX_TURNS_PER_SECOND
+    fn turns_per_second(&self) -> f32 {
+        self.left.turns_per_second().min(self.right.turns_per_second()).min(CRANK_MAX_TURNS_PER_SECOND)
+    }
+}
+
+/// A module whose battery and generator panels can be handcranked. Only the cargo module the players start in has one.
+#[derive(Component)]
+pub(crate) struct Handcrank;
 
 impl Default for TerminalScreen {
     fn default() -> Self {
@@ -444,14 +532,17 @@ impl Default for TerminalScreen {
             full_charge: None,
             charge_due: 0.,
             message: None,
+            handcrank: false,
+            crank: default(),
         }
     }
 }
 
 impl TerminalScreen {
-    /// Opens a terminal at the top of the root menu, in the ship module `module` if it is in one
-    pub(crate) fn open_terminal(&mut self, module: Option<Entity>) {
-        *self = Self { open: true, module, ..default() };
+    /// Opens a terminal at the top of the root menu, in the ship module `module` if it is in one, which has a
+    /// Handcrank if `handcrank`
+    pub(crate) fn open_terminal(&mut self, module: Option<Entity>, handcrank: bool) {
+        *self = Self { open: true, module, handcrank, ..default() };
     }
 
     /// Says that the module has no power, for a panel in it that needs power to be used
@@ -459,21 +550,26 @@ impl TerminalScreen {
         *self = Self { open: true, menu: Menu::PowerOff, module: Some(module), ..default() };
     }
 
-    /// The screen only says "Power off": the module it is in has no power. The battery works without it, so
-    /// that is how a module gets its power back.
+    /// The screen only says "Power off": the module it is in has no power. The battery and the handcrank work
+    /// without it, so that is how a module gets its power back.
     pub(crate) fn shows_power_off(&self, powered: &Query<(), With<Powered>>) -> bool {
         self.menu == Menu::PowerOff
-            || self.menu != Menu::Battery && self.module.is_some_and(|module| !powered.contains(module))
+            || !matches!(self.menu, Menu::Battery | Menu::Handcrank) && self.module.is_some_and(|module| !powered.contains(module))
     }
 
-    /// Opens the screen of an on-board battery
-    pub(crate) fn open_battery(&mut self, battery: Entity) {
-        *self = Self { open: true, menu: Menu::Battery, battery: Some(battery), ..default() };
+    /// Opens the screen of an on-board battery, in a module that has a Handcrank if `handcrank`
+    pub(crate) fn open_battery(&mut self, battery: Entity, handcrank: bool) {
+        *self = Self { open: true, menu: Menu::Battery, battery: Some(battery), handcrank, ..default() };
     }
 
     /// The ship module the player is piloting from this screen, if it is
     pub(crate) fn piloted(&self) -> Option<Entity> {
         self.module.filter(|_| self.open && self.menu == Menu::Pilot)
+    }
+
+    /// The sticks turn the handcrank, see handcrank_batteries
+    pub(crate) fn cranking(&self) -> bool {
+        self.open && self.menu == Menu::Handcrank
     }
 }
 
@@ -583,7 +679,7 @@ fn choose_in_terminals(
         let spacecraft = machines.spacecraft(&worlds, screen.module);
         let ports = screen.module.and_then(|module| machines.extension_ports.get(module).ok());
         let ship_ports = machines.ship_ports(&worlds, screen.module);
-        let entries = screen.menu.current_entries(sandbox.0, &views, module, &spacecraft, fuel, ports, &ship_ports);
+        let entries = screen.menu.current_entries(&views, module, &spacecraft, fuel, ports, &ship_ports, screen.handcrank);
         drop(ship_ports);
         let Some(task) = choose_in_terminal(controller_input, &mut screen, &entries) else {
             continue;
@@ -887,7 +983,10 @@ fn draw_terminals(
                 draw_inventory(tui, "Ship module inventory", stored);
             }
             Menu::Pilot => draw_pilot(tui, screen.module.is_some(), controller_input.ship_thrust > 0.),
-            Menu::Handcrank => draw_handcrank(tui),
+            Menu::Handcrank => {
+                let charge = on_board.iter().find(|(battery_world, _)| battery_world.0 == in_world.0);
+                draw_handcrank(tui, &screen.crank, charge.map(|(_, charge)| charge.0));
+            }
             Menu::Recharge => {
                 let charge = on_board.iter().find(|(battery_world, _)| battery_world.0 == in_world.0);
                 draw_recharge(tui, charge.map(|(_, charge)| charge.0));
@@ -899,7 +998,7 @@ fn draw_terminals(
                 let spacecraft = machines.spacecraft(&worlds, screen.module);
                 let ports = screen.module.and_then(|module| machines.extension_ports.get(module).ok());
                 let ship_ports = machines.ship_ports(&worlds, screen.module);
-                let entries = screen.menu.current_entries(sandbox.0, &views, module, &spacecraft, fuel, ports, &ship_ports);
+                let entries = screen.menu.current_entries(&views, module, &spacecraft, fuel, ports, &ship_ports, screen.handcrank);
                 // The port the screen is about flashes in deep space
                 match (screen.menu, entries.get(screen.selected).map(|(_, command)| *command)) {
                     (Menu::ChooseShipModule(module, index), _)
@@ -1124,14 +1223,67 @@ fn progress_bar(full: f32) -> String {
     format!("[{}{}]", "=".repeat(filled), " ".repeat(WIDTH - filled))
 }
 
-/// The Handcrank screen, which only says what the astronaut is doing
-fn draw_handcrank(mut tui: Mut<Tui>) {
+/// The Handcrank screen: the two handles turning, how fast the dynamo goes, and how much the on-board battery has.
+/// `on_board` is None when the module has no on-board battery.
+fn draw_handcrank(mut tui: Mut<Tui>, crank: &Crank, on_board: Option<u32>) {
     tui.draw(|frame| {
         let block = Block::bordered().title("Handcrank");
         let inside = block.inner(frame.area());
         frame.render_widget(block, frame.area());
-        frame.render_widget(Paragraph::new("Handcranking..."), inside);
+        let Some(charge) = on_board else {
+            frame.render_widget(Paragraph::new("No on-board battery."), inside);
+            return;
+        };
+        let [text_area, dials_area, dynamo_area, gauge_area] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(CRANK_DIAL_SIZE.y as u16 + 1),
+            Constraint::Length(1),
+            Constraint::Length(3),
+        ]).areas(inside);
+        let text = if charge >= ON_BOARD_CAPACITY { "The on-board battery is full." } else { "Turn both sticks round!" };
+        frame.render_widget(Paragraph::new(text), text_area);
+
+        let [left_area, right_area] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(dials_area);
+        // The slower handle is the one holding the dynamo back
+        let slower_left = crank.left.turns_per_second() < crank.right.turns_per_second();
+        frame.render_widget(crank_dial("Left stick", &crank.left, slower_left), left_area);
+        frame.render_widget(crank_dial("Right stick", &crank.right, !slower_left), right_area);
+
+        let pace = crank.turns_per_second() / CRANK_MAX_TURNS_PER_SECOND;
+        let dynamo = Line::from(format!("Dynamo {}", progress_bar(pace)));
+        frame.render_widget(Paragraph::new(if pace > 0.1 { dynamo.green() } else { dynamo }).centered(), dynamo_area);
+        frame.render_widget(battery_gauge("On-board battery", charge, ON_BOARD_CAPACITY), gauge_area);
     });
+}
+
+// The wheel of a handle on the Handcrank screen, in characters, and how far its rim is from the middle. Characters are
+// about twice as tall as they are wide, so it is twice as wide as it is tall to look round.
+const CRANK_DIAL_SIZE: UVec2 = UVec2::new(11, 5);
+const CRANK_DIAL_RADIUS: Vec2 = Vec2::new(4., 2.);
+
+/// A handle of the handcrank, `title` over a wheel of dots with the handle where it has turned to. Yellow when it is
+/// the `slower` one.
+fn crank_dial(title: &str, handle: &CrankHandle, slower: bool) -> Paragraph<'static> {
+    let size = CRANK_DIAL_SIZE.as_usizevec2();
+    let mut grid = vec![vec![' '; size.x]; size.y];
+    let middle = (size / 2).as_vec2();
+    // The row and column at `angle` on the rim, counterclockwise from the right, with rows going down
+    let at = |angle: f32| {
+        let point = middle + Vec2::new(angle.cos(), -angle.sin()) * CRANK_DIAL_RADIUS;
+        (point.y.round() as usize, point.x.round() as usize)
+    };
+    for step in 0..16 {
+        let (row, column) = at(step as f32 / 16. * TAU);
+        grid[row][column] = '·';
+    }
+    grid[size.y / 2][size.x / 2] = '+';
+    let (row, column) = at(handle.angle);
+    grid[row][column] = 'O';
+
+    let mut lines = vec![Line::from(title.to_owned())];
+    lines.extend(grid.into_iter().map(|row| Line::from(row.into_iter().collect::<String>())));
+    let paragraph = Paragraph::new(lines).centered();
+    if slower && handle.turns_per_second() < CRANK_MAX_TURNS_PER_SECOND { paragraph.yellow() } else { paragraph }
 }
 
 /// How far along the blueprint on each port of the ship is, and whether autobuild is on
@@ -1279,6 +1431,37 @@ fn recharge_astronauts(
     charging.retain(|entity, _| in_reach.contains(entity));
 }
 
+/// While an astronaut works the Handcrank screen, its sticks turn the handles of the crank round, and the dynamo
+/// charges the on-board battery of the module it is in, up to full. The on-board battery is inside, where the
+/// astronaut is.
+fn handcrank_batteries(
+    time: Res<Time>,
+    mut players: Query<(&mut TerminalScreen, &InWorld, &ControllerInput)>,
+    mut batteries: Query<(&InWorld, &mut BatteryCharge)>,
+) {
+    let seconds = time.delta_secs();
+    for (mut screen, in_world, controller_input) in &mut players {
+        if !screen.cranking() {
+            continue;
+        }
+        let crank = &mut screen.crank;
+        crank.left.turn(controller_input.crank_left, seconds);
+        crank.right.turn(controller_input.crank_right, seconds);
+        crank.due += crank.turns_per_second() * CHARGE_PER_TURN * seconds;
+        let whole = crank.due as u32;
+        crank.due -= whole as f32;
+
+        let Some((_, mut battery)) = batteries.iter_mut().find(|(battery_world, _)| battery_world.0 == in_world.0) else {
+            continue;
+        };
+        let charged = (battery.0 + whole).min(ON_BOARD_CAPACITY);
+        // Only written when it changes, so a full battery isn't marked as changed
+        if battery.0 != charged {
+            battery.0 = charged;
+        }
+    }
+}
+
 fn battery_gauge(title: &str, charge: u32, capacity: u32) -> Gauge<'_> {
     Gauge::default()
         .block(Block::bordered().title(title))
@@ -1300,6 +1483,7 @@ impl Plugin for TerminalScreenPlugin {
                 choose_in_terminals,
                 charge_batteries.after(choose_in_terminals),
                 recharge_astronauts.after(choose_in_terminals),
+                handcrank_batteries.after(choose_in_terminals),
                 stretch_terminal,
                 draw_terminals.in_set(TerminalSystemSet::Render),
             ));

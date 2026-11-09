@@ -84,4 +84,20 @@ Detta fel:
 2026-11-05T16:21:59.194094Z  WARN bevy_ecs::world::command_queue: CommandQueue has un-applied commands being dropped. Did you forget to call SystemState::apply?
 
 Kanske pröva icke-Vulcan?
-$env:WGPU_BACKEND="dx12"; cargo run
+`$env:WGPU_BACKEND="dx12"; cargo run`
+
+## TUI refactor
+- Pilot kan man bara göra om cockpit, samt egen terminal, Cuck-Charir eller Ship-kategorin
+- Craft item -> "Craft personal equipment", ska finnas om assembler finns, samt under Assembly eller Ship-kategorin
+- Upgrade
+  - Personal
+    - Astronaut
+    - Equipment
+  - Ship module
+    - Claw
+    - Battery
+    - Cargo inventory space
+- Build ship module
+- Docking
+- Space Travel
+- Recharge astronauts

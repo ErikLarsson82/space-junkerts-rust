@@ -16,6 +16,7 @@ use crate::{
     player::ASTRONAUT_PATH,
     tools::DrillHits,
     storage::{CARGO_MODULE_CAPACITY, RawStorage},
+    terminal::Handcrank,
 };
 
 use super::{
@@ -205,8 +206,12 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
             "spawn_asteroid" => spawn_prefab(commands, asset_server, worlds, id, ASTEROID_PATH, position, angle, Asteroid),
             // It has no battery of its own, so it runs on what it is tethered to
             "spawn_ship_alpha" => spawn_prefab(commands, asset_server, worlds, id, SHIP_ALPHA_PATH, position, angle, ShipAlpha),
-            "spawn_cargo_module" => {
+            // The one the players start in has a handcrank, the derelict one doesn't
+            "spawn_cargo_module" if derelict => {
                 spawn_prefab(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, CargoModule)
+            }
+            "spawn_cargo_module" => {
+                spawn_prefab(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, (CargoModule, Handcrank))
             }
             "spawn_drill_station" => {
                 // In front of the asteroid it is on
