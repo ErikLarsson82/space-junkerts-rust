@@ -3,7 +3,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use bevy::{camera::visibility::RenderLayers, prelude::*};
 use box2d_rs::{
     b2_body::BodyPtr,
-    b2_collision::B2AABB,
+    b2_collision::{B2AABB, b2_test_overlap_shapes},
     b2_fixture::FixturePtr,
     b2_joint::{B2JointDefEnum, B2jointPtr},
     b2_math::B2vec2,
@@ -13,7 +13,7 @@ use box2d_rs::{
 };
 use serde_json::Value;
 
-use crate::{interact::Action, ship_modules::PortName};
+use crate::{interact::Action, ship_modules::{PortName, Side}};
 
 use super::{
     debug::{DebugDrawBuffer, attach_debug_draw},
@@ -30,6 +30,12 @@ pub(crate) const DEEP_SPACE_NAME: &str = "deep-space";
 
 // The worlds are this far apart in bevy world units, see WorldId::origin
 const WORLD_SPACING: f32 = 10_000.;
+
+// A body that is moved clear of what it overlaps, see move_clear, is tried on rings this far apart round where it was,
+// out to this far away, in meters, with a spot this far apart on each ring
+const CLEAR_RING_STEP: f32 = 0.1;
+const CLEAR_SEARCH_RADIUS: f32 = 3.;
+const CLEAR_SPOT_SPACING: f32 = 0.1;
 
 /// Every world is simulated all the time. Deep space is in the main view, and each player's minimap shows its world.
 /// Worlds are created while the game runs, and several can come from the same RUBE file.
@@ -334,6 +340,76 @@ impl PhysicsWorld {
         clear
     }
 
+    /// Moves the body of `entity` to the closest spot to where it is, without turning it, where none of its fixtures
+    /// overlap anything solid of another body. Tried on rings further and further out, up to CLEAR_SEARCH_RADIUS, and
+    /// left where it was if no spot is clear. Whether it ended up clear. Must not be called during a step.
+    pub(crate) fn move_clear(&self, entity: Entity) -> bool {
+        let Some(body) = self.bodies.get(&entity) else {
+            return false;
+        };
+        let (start, angle) = {
+            let body = body.borrow();
+            (to_vec2(body.get_position()), body.get_angle())
+        };
+        if !self.overlaps(body) {
+            return true;
+        }
+        let rings = (CLEAR_SEARCH_RADIUS / CLEAR_RING_STEP) as usize;
+        for ring in 1..=rings {
+            let radius = ring as f32 * CLEAR_RING_STEP;
+            let spots = ((radius * std::f32::consts::TAU / CLEAR_SPOT_SPACING) as usize).max(8);
+            for spot in 0..spots {
+                let at = start + Vec2::from_angle(spot as f32 / spots as f32 * std::f32::consts::TAU) * radius;
+                body.borrow_mut().set_transform(to_b2(at), angle);
+                if !self.overlaps(body) {
+                    return true;
+                }
+            }
+        }
+        body.borrow_mut().set_transform(to_b2(start), angle);
+        false
+    }
+
+    /// Whether any solid fixture of `body` overlaps a solid fixture of another body, where they are now
+    fn overlaps(&self, body: &BodyPtr<UserData>) -> bool {
+        let (fixtures, transform) = {
+            let body = body.borrow();
+            (body.get_fixture_list().iter().collect::<Vec<_>>(), body.get_transform())
+        };
+        for fixture in fixtures {
+            let (shape, aabb) = {
+                let fixture = fixture.borrow();
+                if fixture.is_sensor() {
+                    continue;
+                }
+                (fixture.get_shape(), fixture.get_aabb(0))
+            };
+            let mut overlaps = false;
+            let callback = |other: FixturePtr<UserData>| {
+                let other = other.borrow();
+                let other_body = other.get_body();
+                if other.is_sensor() || Rc::ptr_eq(&other_body, body) {
+                    return true;
+                }
+                let other_shape = other.get_shape();
+                let other_transform = other_body.borrow().get_transform();
+                for child in 0..other_shape.get_child_count() {
+                    if b2_test_overlap_shapes(shape.clone(), 0, other_shape.clone(), child, transform, other_transform) {
+                        overlaps = true;
+                        // Stops looking
+                        return false;
+                    }
+                }
+                true
+            };
+            self.world.borrow().query_aabb(callback, aabb);
+            if overlaps {
+                return true;
+            }
+        }
+        false
+    }
+
     pub(crate) fn is_holding(&self, entity: Entity) -> bool {
         self.grips.contains_key(&entity)
     }
@@ -556,6 +632,8 @@ impl PhysicsWorlds {
     /// Adds the body of a RUBE file to a world, as the body of `entity`. Prefabs are authored around the origin,
     /// and `scale` makes everything in it that many times as big around the origin.
     /// A portal on the body gets a new world of its own to lead into, made from the file it names.
+    /// The extension ports on the sides in `left_out` are left off the body.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn load_prefab(
         &mut self,
         id: WorldId,
@@ -564,6 +642,7 @@ impl PhysicsWorlds {
         position: B2vec2,
         angle: f32,
         scale: f32,
+        left_out: &[Side],
     ) -> Option<Prefab> {
         let json = load_json(path);
         let image = rube_image(&json).map(|image| image.scaled(scale));
@@ -581,6 +660,7 @@ impl PhysicsWorlds {
         let power_indicators = power_indicators_json(body_json).map(|center| scale * center).collect();
         let extension_ports: Vec<(PortName, B2vec2)> = extension_ports(path, &json).into_iter()
             .filter_map(|(name, at)| match PortName::from_rube(&name) {
+                Some(port) if left_out.contains(&port.side) => None,
                 Some(port) => Some((port, scale * at)),
                 None => {
                     warn!("{path}: extension port {name} is not on the north, south, east or west side");
@@ -601,5 +681,27 @@ impl PhysicsWorlds {
         body.borrow_mut().set_user_data(&data);
         world.bodies.insert(entity, body);
         Some(Prefab { image, interactables, power_indicators, derelict_image, extension_ports })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An astronaut put right in the middle of a cargo module is moved out to a spot where it touches nothing, close by
+    #[test]
+    fn moves_a_body_clear_of_what_it_overlaps() {
+        let mut worlds = PhysicsWorlds::load();
+        let (module, astronaut) = (Entity::from_raw_u32(1).unwrap(), Entity::from_raw_u32(2).unwrap());
+        let at = B2vec2::new(10., -10.);
+        worlds.load_prefab(WorldId::DEEP_SPACE, module, "assets/cargo-module.json", at, 0., 1., &[]).unwrap();
+        worlds.load_prefab(WorldId::DEEP_SPACE, astronaut, "assets/astronaut.json", at, 0., 1., &[]).unwrap();
+        let world = worlds.get(WorldId::DEEP_SPACE);
+        let body = world.bodies[&astronaut].clone();
+        assert!(world.overlaps(&body));
+
+        assert!(world.move_clear(astronaut));
+        assert!(!world.overlaps(&body));
+        assert!(to_vec2(body.borrow().get_position()).distance(to_vec2(at)) < 2.);
     }
 }

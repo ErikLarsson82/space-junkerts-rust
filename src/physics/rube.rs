@@ -200,6 +200,16 @@ pub(crate) fn power_indicators_json(json: &Value) -> impl Iterator<Item = B2vec2
         .filter_map(|fixture| Some(json_vec2(&fixture.get("circle")?["center"])))
 }
 
+/// The center of every circle fixture of the body of a RUBE file with the custom bool drill_tip, relative to the body.
+/// A drill drills from there, away from the middle of the body.
+pub(crate) fn drill_tips(path: &str) -> Vec<B2vec2> {
+    let json = load_json(path);
+    prefab_body_json(&json).and_then(|body| body["fixture"].as_array()).into_iter().flatten()
+        .filter(|fixture| json_custom_bool(fixture, "drill_tip"))
+        .filter_map(|fixture| Some(json_vec2(&fixture.get("circle")?["center"])))
+        .collect()
+}
+
 /// The side and center of every circle fixture of the body of a RUBE file with the custom string property
 /// extension_port, relative to the body. They only mark where a docking port goes, and are left out of the body.
 /// A docking port is an even number of art pixels across both ways, so its middle is moved onto the nearest corner

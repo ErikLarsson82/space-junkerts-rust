@@ -30,13 +30,14 @@ use crate::{
         prefab_sprite, spawn_prefab, to_b2, to_vec2,
     },
     player::Player,
+    power::UsesPower,
     spacecraft::{SpacecraftPart, tethered_to},
     storage::RawStorage,
 };
 
 const COCKPIT_MODULE_PATH: &str = "assets/cockpit-module.json";
 const ENGINE_MODULE_PATH: &str = "assets/engine-module.json";
-const DRILL_MODULE_PATH: &str = "assets/drill-module.json";
+pub(crate) const DRILL_MODULE_PATH: &str = "assets/drill-module.json";
 // A blueprint is drawn with the art of a placed schematic, stretched to the size of the part
 const BLUEPRINT_IMAGE: &str = "4x/schematic-construction-area.png";
 // Behind the ship modules, like a construction site
@@ -295,9 +296,18 @@ fn start_prebuilt(mut commands: Commands, mut ships: Query<(Entity, &Prebuilt, &
     }
 }
 
-/// A drill module, docked to a ship module. It doesn't drill yet.
-#[derive(Component)]
-pub(crate) struct DrillModule;
+/// A drill module, docked to a ship module. It drills while it is `on` and has power, see ship_drill.rs.
+#[derive(Component, Default)]
+#[require(UsesPower)]
+pub(crate) struct DrillModule {
+    pub(crate) on: bool,
+    /// How long it has drilled the big asteroid since it last broke off an asteroid
+    pub(crate) seconds: f32,
+    /// Seconds left before it can hit a small asteroid, or ice or metal, again
+    pub(crate) cooldown: f32,
+    /// Charge it has used that is less than a whole unit yet
+    pub(crate) drain_due: f32,
+}
 
 /// A built part of the spacecraft, docked to a ship module
 #[derive(Component)]
@@ -425,7 +435,7 @@ fn build_ship_modules(
             let path = built.path();
             let module = match (built, built.part()) {
                 (_, Some(part)) => spawn_prefab(&mut commands, &asset_server, &mut worlds, id, path, position, angle, ShipPart(part)),
-                (ShipModuleType::Drill, None) => spawn_prefab(&mut commands, &asset_server, &mut worlds, id, path, position, angle, DrillModule),
+                (ShipModuleType::Drill, None) => spawn_prefab(&mut commands, &asset_server, &mut worlds, id, path, position, angle, DrillModule::default()),
                 (_, None) => spawn_prefab(&mut commands, &asset_server, &mut worlds, id, path, position, angle, ClawModule::default()),
             };
             let Some(module) = module else {

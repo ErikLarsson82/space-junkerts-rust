@@ -150,6 +150,8 @@ enum Task {
     DistressCall,
     /// Switches the drill station the terminal is in on or off, see drill_station.rs
     ToggleDrillStation,
+    /// Switches the drill module of the ship on or off, see ship_drill.rs
+    ToggleShipDrill,
     /// Starts the generator of the module the terminal is in when true, and stops it when false, see generator.rs
     RunGenerator(bool),
     /// Puts a blueprint of a ship module on the docking port with this index of this module, see ship_modules.rs
@@ -216,6 +218,7 @@ struct Machines<'w, 's> {
     extension_ports: Query<'w, 's, &'static mut ExtensionPorts>,
     ship_parts: Query<'w, 's, &'static ShipPart>,
     names: Query<'w, 's, (Has<CargoModule>, Has<WideFrameModule>, Has<ClawModule>, Has<DrillModule>)>,
+    drills: Query<'w, 's, &'static mut DrillModule>,
 }
 
 impl Machines<'_, '_> {
@@ -270,6 +273,16 @@ impl Machines<'_, '_> {
         let docked = module.map(|module| tethered_to(worlds, module)).unwrap_or_default();
         Spacecraft::new(docked.into_iter().filter_map(|entity| self.ship_parts.get(entity).ok().map(|part| part.0)))
     }
+
+    /// The drill module of the ship the module is part of, found the way the parts of the spacecraft are
+    fn ship_drill(&self, worlds: &PhysicsWorlds, module: Option<Entity>) -> Option<Entity> {
+        tethered_to(worlds, module?).into_iter().find(|entity| self.drills.contains(*entity))
+    }
+
+    /// Whether the drill module of the ship is on, if it has one
+    fn ship_drill_on(&self, worlds: &PhysicsWorlds, module: Option<Entity>) -> Option<bool> {
+        self.ship_drill(worlds, module).and_then(|drill| self.drills.get(drill).ok()).map(|drill| drill.on)
+    }
 }
 
 impl Menu {
@@ -283,6 +296,7 @@ impl Menu {
         ports: Option<&ExtensionPorts>,
         ship_ports: &[ShipPorts],
         handcrank: bool,
+        drill: Option<bool>,
     ) -> Vec<(String, Command)> {
         let entries = || self.entries().iter().map(|(name, command)| (name.to_string(), *command));
         match self {
@@ -319,14 +333,22 @@ impl Menu {
                 entries
             }
             // A ship needs a cockpit to be piloted, see pilot.rs
-            Menu::OperationPanels => entries()
-                .map(|(name, command)| match command {
-                    Command::Open(Menu::Pilot) if !spacecraft.has(SpacecraftPart::Cockpit) => {
-                        (format!("{name} (needs cockpit)"), Command::Disabled)
-                    }
-                    _ => (name, command),
-                })
-                .collect(),
+            // And the drill of the ship, when it has one
+            Menu::OperationPanels => {
+                let mut entries: Vec<_> = entries()
+                    .map(|(name, command)| match command {
+                        Command::Open(Menu::Pilot) if !spacecraft.has(SpacecraftPart::Cockpit) => {
+                            (format!("{name} (needs cockpit)"), Command::Disabled)
+                        }
+                        _ => (name, command),
+                    })
+                    .collect();
+                if let Some(on) = drill {
+                    let name = if on { "Drill: on" } else { "Drill: off" };
+                    entries.push((name.to_owned(), Command::Do(Task::ToggleShipDrill)));
+                }
+                entries
+            }
             Menu::Battery => {
                 let mut entries: Vec<_> = entries().collect();
                 if handcrank {
@@ -686,9 +708,10 @@ fn choose_in_terminals(
         let ice_in = |entity| modules.get(entity).ok().map(|(stored, ..)| stored.count(RawMaterial::Ice));
         let fuel = Fuel::new(screen.module.map_or(0, |module| spacecraft::tethered_ice(&worlds, module, ice_in)), free.0);
         let spacecraft = machines.spacecraft(&worlds, screen.module);
+        let drill = machines.ship_drill_on(&worlds, screen.module);
         let ports = screen.module.and_then(|module| machines.extension_ports.get(module).ok());
         let ship_ports = machines.ship_ports(&worlds, screen.module);
-        let entries = screen.menu.current_entries(&views, module, &spacecraft, fuel, ports, &ship_ports, screen.handcrank);
+        let entries = screen.menu.current_entries(&views, module, &spacecraft, fuel, ports, &ship_ports, screen.handcrank, drill);
         drop(ship_ports);
         let Some(task) = choose_in_terminal(controller_input, &mut screen, &entries) else {
             continue;
@@ -705,6 +728,15 @@ fn choose_in_terminals(
             continue;
         }
         // A drill station has no storage, so it is done before that is looked for
+        if let Task::ToggleShipDrill = task {
+            if let Some(drill) = machines.ship_drill(&worlds, screen.module)
+                && let Ok(mut drill) = machines.drills.get_mut(drill)
+            {
+                drill.on = !drill.on;
+                screen.message = Some(if drill.on { "Drill on." } else { "Drill off." }.into());
+            }
+            continue;
+        }
         if let Task::ToggleDrillStation = task {
             if let Some(mut station) = screen.module.and_then(|module| machines.drill_stations.get_mut(module).ok()) {
                 station.on = !station.on;
@@ -787,6 +819,7 @@ fn choose_in_terminals(
             Task::View(_)
             | Task::DistressCall
             | Task::ToggleDrillStation
+            | Task::ToggleShipDrill
             | Task::RunGenerator(_)
             | Task::StartShipModule(..)
             | Task::ToggleAutobuild
@@ -1005,9 +1038,10 @@ fn draw_terminals(
                 let module = machines.kind(screen.module);
                 let fuel = Fuel::new(screen.module.map_or(0, |module| spacecraft::tethered_ice(&worlds, module, ice_in)), free.0);
                 let spacecraft = machines.spacecraft(&worlds, screen.module);
+                let drill = machines.ship_drill_on(&worlds, screen.module);
                 let ports = screen.module.and_then(|module| machines.extension_ports.get(module).ok());
                 let ship_ports = machines.ship_ports(&worlds, screen.module);
-                let entries = screen.menu.current_entries(&views, module, &spacecraft, fuel, ports, &ship_ports, screen.handcrank);
+                let entries = screen.menu.current_entries(&views, module, &spacecraft, fuel, ports, &ship_ports, screen.handcrank, drill);
                 // The port the screen is about flashes in deep space
                 match (screen.menu, entries.get(screen.selected).map(|(_, command)| *command)) {
                     (Menu::ChooseShipModule(module, index), _)

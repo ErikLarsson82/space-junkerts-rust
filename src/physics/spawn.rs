@@ -14,7 +14,7 @@ use crate::{
     interact::{self, Action},
     lights,
     player::ASTRONAUT_PATH,
-    tools::DrillHits,
+    asteroids::{AsteroidKind, Immune},
     storage::{CARGO_MODULE_CAPACITY, RawStorage},
     terminal::Handcrank,
 };
@@ -27,7 +27,6 @@ use super::{
 };
 
 const ASTEROID_PATH: &str = "assets/asteroid.json";
-pub(crate) const ASTEROID_A_PATH: &str = "assets/asteroid-a.json";
 const SHIP_ALPHA_PATH: &str = "assets/ship-alpha.json";
 pub(crate) const CARGO_MODULE_PATH: &str = "assets/cargo-module.json";
 // What a schematic builds, see construction.rs
@@ -54,8 +53,6 @@ const START_ASTEROID_A_OFFSETS: [Vec2; 5] = [
     Vec2::new(1.5, -2.3),
     Vec2::new(2.5, -2.3),
 ];
-// At most this many asteroid-a float about in all the worlds. A new one past this takes the place of a random old one.
-const MAX_ASTEROID_A: usize = 6;
 // Where the claw module is at the start, from the player spawn point, in meters. To the left of the players.
 const START_CLAW_MODULE_OFFSET: Vec2 = Vec2::new(-1.5, -0.3);
 // In sandbox mode a second cargo module floats this far from the first, relative to it, in meters: north of it, with
@@ -75,6 +72,20 @@ pub(crate) type ShipBuild = (&'static [(Side, ShipModuleType)], u32);
 
 /// A ship that flies well: a cargo module with a cockpit, an engine and ice for it, see pilot.rs
 pub(crate) const FLYABLE_SHIP: ShipBuild = (&[(Side::North, ShipModuleType::Cockpit), (Side::South, ShipModuleType::Engine)], 10);
+/// The flyable ship with a drill on its east side and a claw on its west side, which puts what it chomps into the
+/// cargo module's storage
+pub(crate) const MINING_SHIP: ShipBuild = (
+    &[
+        (Side::North, ShipModuleType::Cockpit),
+        (Side::South, ShipModuleType::Engine),
+        (Side::East, ShipModuleType::Drill),
+        (Side::West, ShipModuleType::Claw),
+    ],
+    10,
+);
+// The cargo modules of the world file, which the players start with and find, have no ports on these sides. Only the
+// ones built or spawned later do.
+const STARTING_CARGO_LEFT_OUT: [Side; 2] = [Side::East, Side::West];
 // How far a ship built on a cargo module reaches from its middle each way, at most, in meters. With a cockpit and
 // an engine it is about 4 m long.
 pub(crate) const SHIP_HALF_SIZE: Vec2 = Vec2::new(1., 2.5);
@@ -89,11 +100,6 @@ const START_RAW_MATERIAL_OFFSETS: [(RawMaterial, Vec2); 2] = [
 /// The big asteroid, which the drill breaks asteroid-a off of
 #[derive(Component)]
 pub(crate) struct Asteroid;
-
-/// A small chunk of asteroid, which is what constructions are built from. The drill breaks it up, see tools.rs.
-#[derive(Component)]
-#[require(DrillHits)]
-pub(crate) struct AsteroidA;
 
 /// The ship that can be piloted, and nothing else, from its terminal
 #[derive(Component)]
@@ -110,8 +116,10 @@ pub(crate) struct CargoModule;
 #[derive(Component)]
 pub(crate) struct WideFrameModule;
 
-/// The smallest unit things are made of, floating about as a body of its own
+/// The smallest unit things are made of, floating about as a body of its own. Immune to drills for a moment after it is
+/// spawned, see asteroids.rs.
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
+#[require(Immune)]
 pub(crate) enum RawMaterial {
     ElectronicCircuit,
     Metal,
@@ -183,7 +191,7 @@ fn spawn_deep_space(
         }
         for offset in START_ASTEROID_A_OFFSETS {
             let at = position + to_b2(offset);
-            spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, ASTEROID_A_PATH, at, 0., AsteroidA);
+            spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, AsteroidKind::A.path(), at, 0., AsteroidKind::A);
         }
         for (offset, build) in SANDBOX_SHIPS {
             spawn_ship(&mut commands, &asset_server, &mut worlds, position + to_b2(offset), build);
@@ -257,10 +265,13 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
             "spawn_ship_alpha" => spawn_prefab(commands, asset_server, worlds, id, SHIP_ALPHA_PATH, position, angle, ShipAlpha),
             // The one the players start in has a handcrank, the derelict one doesn't
             "spawn_cargo_module" if derelict => {
-                spawn_prefab(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, CargoModule)
+                let left_out = &STARTING_CARGO_LEFT_OUT;
+                spawn_prefab_without_ports(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, left_out, CargoModule)
             }
             "spawn_cargo_module" => {
-                spawn_prefab(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, (CargoModule, Handcrank))
+                let left_out = &STARTING_CARGO_LEFT_OUT;
+                let marker = (CargoModule, Handcrank);
+                spawn_prefab_without_ports(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, left_out, marker)
             }
             "spawn_drill_station" => {
                 // In front of the asteroid it is on
@@ -307,8 +318,40 @@ pub(crate) fn spawn_prefab_scaled(
     scale: f32,
     marker: impl Bundle,
 ) -> Option<Entity> {
+    spawn_prefab_with(commands, asset_server, worlds, id, path, position, angle, scale, &[], marker)
+}
+
+/// spawn_prefab, without the extension ports on the sides in `left_out`
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_prefab_without_ports(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    worlds: &mut PhysicsWorlds,
+    id: WorldId,
+    path: &str,
+    position: B2vec2,
+    angle: f32,
+    left_out: &[Side],
+    marker: impl Bundle,
+) -> Option<Entity> {
+    spawn_prefab_with(commands, asset_server, worlds, id, path, position, angle, 1., left_out, marker)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_prefab_with(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    worlds: &mut PhysicsWorlds,
+    id: WorldId,
+    path: &str,
+    position: B2vec2,
+    angle: f32,
+    scale: f32,
+    left_out: &[Side],
+    marker: impl Bundle,
+) -> Option<Entity> {
     let entity = commands.spawn_empty().id();
-    let Some(prefab) = worlds.load_prefab(id, entity, path, position, angle, scale) else {
+    let Some(prefab) = worlds.load_prefab(id, entity, path, position, angle, scale, left_out) else {
         warn!("{path} needs a body");
         commands.entity(entity).despawn();
         return None;
@@ -399,30 +442,6 @@ fn spawn_cargo_module(
     spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CARGO_MODULE_PATH, to_b2(position), 0., CargoModule);
 }
 
-/// Keeps the number of asteroid-a down to MAX_ASTEROID_A, so they don't clutter the world. Whenever new ones push
-/// it over, random old ones are destroyed.
-fn limit_asteroid_a(
-    mut commands: Commands,
-    mut worlds: NonSendMut<PhysicsWorlds>,
-    new: Query<(), Added<AsteroidA>>,
-    asteroid_as: Query<(Entity, &InWorld), With<AsteroidA>>,
-) {
-    if new.is_empty() {
-        return;
-    }
-    let mut old: Vec<(Entity, WorldId)> = asteroid_as.iter()
-        .filter(|(entity, _)| !new.contains(*entity))
-        .map(|(entity, in_world)| (entity, in_world.0))
-        .collect();
-    let mut count = asteroid_as.iter().count();
-    while count > MAX_ASTEROID_A && !old.is_empty() {
-        let (entity, id) = old.swap_remove(fastrand::usize(..old.len()));
-        worlds.get_mut(id).remove(entity);
-        commands.entity(entity).despawn();
-        count -= 1;
-    }
-}
-
 pub(crate) struct SpawnPlugin;
 
 impl Plugin for SpawnPlugin {
@@ -431,7 +450,6 @@ impl Plugin for SpawnPlugin {
             // Before the sync, so a new module is drawn where its body is from its first frame
             .add_systems(Update, (
                 spawn_cargo_module.before(sync_bodies).run_if(resource_equals(Sandbox(true))),
-                limit_asteroid_a,
             ));
     }
 }

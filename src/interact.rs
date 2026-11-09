@@ -470,9 +470,13 @@ pub(crate) fn interact(
                 // A box2d body can't leave its world, so the player's is destroyed and built again in the other world.
                 // Upright, as the astronaut turned some other way can end up stuck in the walls round the portal.
                 worlds.get_mut(from).remove(entity);
-                if worlds.load_prefab(to, entity, ASTRONAUT_PATH, position, 0., 1.).is_none() {
+                if worlds.load_prefab(to, entity, ASTRONAUT_PATH, position, 0., 1., &[]).is_none() {
                     warn!("{ASTRONAUT_PATH} needs a body");
                     continue;
+                }
+                // Out of the way of whatever is right at the hatch, such as a module docked next to it
+                if !worlds.get(to).move_clear(entity) {
+                    warn!("No clear spot by the portal into {to:?}, the astronaut may be stuck");
                 }
                 worlds.get(to).bodies[&entity].borrow_mut().set_linear_velocity(velocity);
 

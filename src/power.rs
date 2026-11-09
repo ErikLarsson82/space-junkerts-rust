@@ -42,6 +42,10 @@ pub(crate) struct UsesPower;
 #[derive(Component)]
 pub(crate) struct Powered;
 
+/// The battery a Powered module runs on this frame, for what drains it by being used, as a ship's drill does
+#[derive(Component)]
+pub(crate) struct RunsOn(pub(crate) Source);
+
 /// A light on a module that pulses while the module is Powered. A child of the module.
 /// Authored in RUBE as a circle sensor fixture with the custom property power_indicator.
 #[derive(Component)]
@@ -81,6 +85,7 @@ pub(crate) fn distribute_power(
     portals: Query<&Interactable>,
     on_board: Query<(Entity, &InWorld, &BatteryCharge)>,
     mut players: Query<(Entity, &mut Player, &InWorld, &Transform)>,
+    current_sources: Query<&RunsOn>,
     free: Res<FreePower>,
 ) {
     // What each source powers first, before power goes along tethers. On-board batteries come first, so a module
@@ -161,6 +166,13 @@ pub(crate) fn distribute_power(
     }
 
     for (module, _, _, has_power, _) in &modules {
+        let source = runs_on.get(&module).copied();
+        if source != current_sources.get(module).ok().map(|runs| runs.0) {
+            match source {
+                Some(source) => commands.entity(module).insert(RunsOn(source)),
+                None => commands.entity(module).remove::<RunsOn>(),
+            };
+        }
         match (runs_on.contains_key(&module), has_power) {
             (true, false) => {
                 commands.entity(module).insert(Powered);

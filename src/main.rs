@@ -1,5 +1,6 @@
 use bevy::{audio::Volume, camera::visibility::RenderLayers, input::InputSystems, prelude::*, sprite::Anchor, window::{PrimaryWindow, WindowMode, WindowResized, WindowResolution}};
 
+mod asteroids;
 mod audio;
 mod backdrop;
 mod battery_indicator;
@@ -24,6 +25,7 @@ mod pilot;
 mod player;
 mod power;
 mod smash;
+mod ship_drill;
 mod ship_modules;
 mod spacecraft;
 mod storage;
@@ -148,6 +150,7 @@ fn main() {
                 welder::WelderPlugin,
                 smash::SmashPlugin,
                 pilot::PilotPlugin,
+                asteroids::AsteroidsPlugin,
             ),
         )
         // Bevy takes at most 15 plugins at a time
@@ -170,6 +173,7 @@ fn main() {
                 debug_menu::DebugMenuPlugin,
             )
         )
+        .add_plugins(ship_drill::ShipDrillPlugin)
         .add_systems(Startup, spawn_hud)
         // Before Update, so every system in Update sees the buttons pressed in this frame, and only in this frame
         .add_systems(PreUpdate, read_gamepads.after(InputSystems))

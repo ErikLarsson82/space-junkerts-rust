@@ -46,6 +46,13 @@
       "displayName" : "extension_port",
       "name" : "extension_port",
       "type" : "string"
+    },
+    
+    {
+      "class" : "fixture",
+      "displayName" : "drill_tip",
+      "name" : "drill_tip",
+      "type" : "bool"
     }
   ],
   "metaworld" : 
@@ -141,17 +148,45 @@
               "x" : [ 0.0 ],
               "y" : [ -0.4529961645603180 ]
             }
+          },
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
+                "bool" : true,
+                "name" : "drill_tip"
+              }
+            ],
+            "density" : 1,
+            "friction" : 0.2,
+            "id" : 3,
+            "name" : "drill_tip_fixture",
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.03133650124073029,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ 0.0 ],
+              "y" : [ 0.4277193844318390 ]
+            }
           }
         ],
         "id" : 1,
         "linearVelocity" : 0,
-        "massData-I" : 0.05682450532913208,
+        "massData-I" : 0.05739039555191994,
         "massData-center" : 
         {
-          "x" : 9.900963604536628e-09,
-          "y" : -0.05624397844076157
+          "x" : 9.847923365668976e-09,
+          "y" : -0.05365137383341789
         },
-        "massData-mass" : 0.5727891921997070,
+        "massData-mass" : 0.5758742094039917,
         "name" : "drill_module_body",
         "position" : 0,
         "type" : "dynamic"

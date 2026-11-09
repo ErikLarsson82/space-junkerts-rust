@@ -8,9 +8,10 @@ use box2d_rs::{b2_body::{B2bodyType, BodyPtr}, b2_math::B2vec2};
 use crate::{
     ControllerInput, FreePower,
     battery_indicator::BatteryEmpty,
+    asteroids::{AsteroidKind, Immune, break_asteroid, pulverize, spawn_asteroid, wear_away, wears_away},
     physics::{
-        self, ASTEROID_A_PATH, Asteroid, AsteroidA, InWorld, LinkKind, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds,
-        RawMaterial, UserData, WorldId, meters_to_world, spawn_prefab, to_b2, to_vec2,
+        self, Asteroid, InWorld, LinkKind, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds, RawMaterial, UserData,
+        WorldId, meters_to_world, spawn_prefab, to_b2, to_vec2,
     },
     claw::CLAW_YIELD,
     crafting::{Upgrade, Upgrades},
@@ -41,7 +42,7 @@ const CHUNK_SIDE: f32 = 0.25;
 const DRILL_SECOND_COOLDOWN: f32 = 0.5;
 const HITS_TO_BREAK_CHUNK: u8 = 1;
 // What a broken asteroid-a leaves behind, with the chance of each. Whatever is left over leaves nothing.
-const CHUNK_YIELD: [(RawMaterial, f32); 2] = [(RawMaterial::Metal, 0.5), (RawMaterial::Ice, 0.5)];
+pub(crate) const CHUNK_YIELD: [(RawMaterial, f32); 2] = [(RawMaterial::Metal, 0.5), (RawMaterial::Ice, 0.5)];
 // Speed a chunk drifts off with, back and to the side, in m/s. On top of the speed of the asteroid where it broke off.
 const CHUNK_BACK_SPEED: f32 = 0.3;
 const CHUNK_SIDE_SPEED: f32 = 0.5;
@@ -90,7 +91,7 @@ pub(crate) struct ToolEffects {
     blast: Option<(Vec2, f32)>,
 }
 
-/// How many times the drill has hit an asteroid-a, see drill
+/// How many times a drill has hit a small asteroid, see drill
 #[derive(Component, Default)]
 pub(crate) struct DrillHits(u8);
 
@@ -99,12 +100,12 @@ pub(crate) struct DrillHits(u8);
 pub(crate) struct DrillProgress {
     target: Option<Entity>,
     seconds: f32,
-    /// Seconds left before the drill can hit an asteroid-a again
+    /// Seconds left before the drill can hit a small asteroid, or ice or metal, again
     cooldown: f32,
 }
 
 impl DrillProgress {
-    /// The running drill is on the big asteroid or an asteroid-a
+    /// The running drill is on the big asteroid, a small one, or ice or metal
     pub(crate) fn on_asteroid(&self) -> bool {
         self.target.is_some()
     }
@@ -289,14 +290,15 @@ fn emp_blast(world: &PhysicsWorld, own: &BodyPtr<UserData>) {
 }
 
 /// While the handheld claw is in use, it chomps the asteroid-a in its jaws, right in front of the astronaut, and takes
-/// in the raw materials there, both into what the player carries. What doesn't fit is left where it is.
+/// in the raw materials there, both into what the player carries. What doesn't fit is left where it is. Upgraded it
+/// breaks up asteroid-b too, and once more asteroid-c, see claw_level_for. Not the asteroids that are still immune.
 /// Before the step, as bodies can't be destroyed during it.
 fn use_claws(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut worlds: NonSendMut<PhysicsWorlds>,
     mut players: Query<(Entity, &Player, &InWorld, &mut RawStorage, &Upgrades)>,
-    asteroid_as: Query<(), With<AsteroidA>>,
+    small_asteroids: Query<&AsteroidKind, Without<Immune>>,
     materials: Query<&RawMaterial>,
 ) {
     for (entity, player, in_world, mut storage, upgrades) in &mut players {
@@ -313,9 +315,13 @@ fn use_claws(
             .filter_map(|body| body.borrow().get_user_data()?.entity)
             .collect();
 
+        let level = upgrades.level(Upgrade::Claw);
         for caught in in_jaws {
-            if asteroid_as.contains(caught) {
-                break_asteroid_a(&mut commands, &asset_server, &mut worlds, in_world.0, caught, &CLAW_YIELD, Some(&mut storage));
+            if let Ok(&kind) = small_asteroids.get(caught) {
+                if level >= claw_level_for(kind) {
+                    let storage = Some(&mut *storage);
+                    break_asteroid(&mut commands, &asset_server, &mut worlds, in_world.0, caught, kind, &CLAW_YIELD, storage);
+                }
             } else if let Ok(&material) = materials.get(caught) {
                 let world = worlds.get_mut(in_world.0);
                 // Another player may have taken it already in this step
@@ -332,9 +338,19 @@ fn use_claws(
     }
 }
 
+/// The upgrade level of the handheld claw it takes to break up a small asteroid of `kind`
+fn claw_level_for(kind: AsteroidKind) -> u8 {
+    match kind {
+        AsteroidKind::A => 0,
+        AsteroidKind::B => 1,
+        AsteroidKind::C => 2,
+    }
+}
+
 /// Runs before each step, so the push of the drill is applied once per step.
-/// Drilling the big asteroid breaks off an asteroid-a every now and then, drilling an asteroid-a breaks it up, and
-/// drilling a weld breaks it. Drilling an astronaut stuns it.
+/// Drilling the big asteroid breaks off an asteroid-a every now and then, drilling a small asteroid pulverizes it,
+/// drilling ice or metal wears it away, and drilling a weld breaks it. Drilling an astronaut stuns it. Small asteroids,
+/// ice and metal that are still immune only get sparks, see asteroids.rs.
 #[allow(clippy::too_many_arguments)]
 fn drill(
     mut commands: Commands,
@@ -343,7 +359,9 @@ fn drill(
     time: Res<Time>,
     mut players: Query<(Entity, &Player, &InWorld, &mut DrillProgress, &Upgrades)>,
     asteroids: Query<(), With<Asteroid>>,
-    mut asteroid_as: Query<&mut DrillHits, With<AsteroidA>>,
+    mut small_asteroids: Query<&mut DrillHits, With<AsteroidKind>>,
+    materials: Query<&RawMaterial>,
+    immune: Query<(), With<Immune>>,
     astronauts: Query<(), With<Player>>,
     mut stuns: MessageWriter<Stun>,
 ) {
@@ -371,8 +389,10 @@ fn drill(
 
     // The world, position and velocity of each chunk to break off, spawned once the worlds are no longer borrowed
     let mut chunks: Vec<(WorldId, Vec2, Vec2)> = Vec::new();
-    // The world and entity of each asteroid-a that was hit enough to break up
-    let mut broken: Vec<(WorldId, Entity)> = Vec::new();
+    // The world and entity of each small asteroid that was hit enough to be pulverized
+    let mut pulverized: Vec<(WorldId, Entity)> = Vec::new();
+    // The world, entity and material of the ice and metal worn away
+    let mut worn: Vec<(WorldId, Entity, RawMaterial)> = Vec::new();
 
     for (entity, player, in_world, mut progress, upgrades) in &mut players {
         // How much of the usual time it takes the drill to do its work
@@ -384,12 +404,14 @@ fn drill(
         }
         let target_entity = drilled.as_ref().and_then(|(target, ..)| {
             let entity = target.borrow().get_user_data()?.entity?;
-            (asteroids.contains(entity) || asteroid_as.contains(entity)).then_some(entity)
+            let wearable = materials.get(entity).is_ok_and(|material| wears_away(*material));
+            (asteroids.contains(entity) || small_asteroids.contains(entity) || wearable).then_some(entity)
         });
         // A spray back at the driller, a big one when the drill does something to what it is on
         if let Some((target, point, direction)) = &drilled {
             let hit = target.borrow().get_user_data().and_then(|data| data.entity);
-            let works = target_entity.is_some() || hit.is_some_and(|hit| astronauts.contains(hit));
+            let works = target_entity.is_some_and(|entity| !immune.contains(entity))
+                || hit.is_some_and(|hit| astronauts.contains(hit));
             let velocity = to_vec2(target.borrow().get_linear_velocity_from_world_point(*point));
             let style = if works { DRILL_BITE } else { DRILL_GLANCE };
             commands.trigger(Burst { world: in_world.0, position: to_vec2(*point), velocity, direction: -*direction, style });
@@ -404,14 +426,24 @@ fn drill(
             continue;
         };
 
-        if let Ok(mut hits) = asteroid_as.get_mut(target_entity) {
+        if immune.contains(target_entity) {
+            continue;
+        }
+        if let Ok(mut hits) = small_asteroids.get_mut(target_entity) {
             // A hit lands as soon as the drill is on it, and the next one once the cooldown is over
             if progress.cooldown == 0. {
                 progress.cooldown = DRILL_SECOND_COOLDOWN * drill_time;
                 hits.0 += 1;
                 if hits.0 >= HITS_TO_BREAK_CHUNK {
-                    broken.push((in_world.0, target_entity));
+                    pulverized.push((in_world.0, target_entity));
                 }
+            }
+            continue;
+        }
+        if let Ok(&material) = materials.get(target_entity) {
+            if progress.cooldown == 0. {
+                progress.cooldown = DRILL_SECOND_COOLDOWN * drill_time;
+                worn.push((in_world.0, target_entity, material));
             }
             continue;
         }
@@ -427,16 +459,15 @@ fn drill(
         }
     }
 
+    // The handheld drill only breaks off asteroid-a
     for (id, position, velocity) in chunks {
-        let angle = fastrand::f32() * std::f32::consts::TAU;
-        let chunk = spawn_prefab(&mut commands, &asset_server, &mut worlds, id, ASTEROID_A_PATH, to_b2(position), angle, AsteroidA);
-        if let Some(chunk) = chunk {
-            worlds.get(id).bodies[&chunk].borrow_mut().set_linear_velocity(to_b2(velocity));
-        }
+        spawn_asteroid(&mut commands, &asset_server, &mut worlds, id, AsteroidKind::A, position, velocity);
     }
-
-    for (id, chunk) in broken {
-        break_asteroid_a(&mut commands, &asset_server, &mut worlds, id, chunk, &CHUNK_YIELD, None);
+    for (id, asteroid) in pulverized {
+        pulverize(&mut commands, &mut worlds, id, asteroid);
+    }
+    for (id, entity, material) in worn {
+        wear_away(&mut commands, &mut worlds, id, entity, material);
     }
 }
 

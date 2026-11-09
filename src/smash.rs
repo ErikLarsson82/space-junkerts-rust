@@ -11,10 +11,8 @@ use bevy::{color::Mix, prelude::*};
 
 use crate::{
     Sandbox,
-    physics::{
-        self, ASTEROID_A_PATH, AsteroidA, PhysicsWorlds, SPACE_DRAG, WorldId, prefab_mass, spawn_prefab,
-        spawn_prefab_scaled, to_b2,
-    },
+    asteroids::{AsteroidKind, spawn_asteroid},
+    physics::{self, PhysicsWorlds, SPACE_DRAG, WorldId, prefab_mass, spawn_prefab_scaled, to_b2, to_vec2},
     player::{ASTRONAUT_PATH, PLAYER_THRUST},
 };
 
@@ -81,7 +79,8 @@ fn spawn_boulder(commands: &mut Commands, asset_server: &AssetServer, worlds: &m
     };
     let at = position + to_b2(START_BOULDER_OFFSET);
     let id = WorldId::DEEP_SPACE;
-    if let Some(boulder) = spawn_prefab_scaled(commands, asset_server, worlds, id, ASTEROID_A_PATH, at, 0., BOULDER_SCALE, Boulder) {
+    let path = AsteroidKind::A.path();
+    if let Some(boulder) = spawn_prefab_scaled(commands, asset_server, worlds, id, path, at, 0., BOULDER_SCALE, Boulder) {
         worlds.get(id).set_mass(boulder, BOULDER_MASS * astronaut.0);
     }
 }
@@ -157,11 +156,9 @@ fn judge_hits(
         commands.entity(boulder).despawn();
 
         for offset in PIECE_OFFSETS {
-            let at = position + to_b2(offset);
-            if let Some(piece) = spawn_prefab(&mut commands, &asset_server, &mut worlds, id, ASTEROID_A_PATH, at, 0., AsteroidA) {
-                let outward = to_b2(offset.normalize() * PIECE_SPEED);
-                worlds.get(id).bodies[&piece].borrow_mut().set_linear_velocity(velocity + outward);
-            }
+            let at = to_vec2(position) + offset;
+            let outward = offset.normalize() * PIECE_SPEED;
+            spawn_asteroid(&mut commands, &asset_server, &mut worlds, id, AsteroidKind::A, at, to_vec2(velocity) + outward);
         }
     }
 }

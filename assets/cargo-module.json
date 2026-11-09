@@ -17,6 +17,52 @@
 					{
 						"center" : 
 						{
+							"x" : 0.4563258290290833,
+							"y" : -0.0007778191938996315
+						},
+						"radius" : 0.02466397546231747
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "extension_port",
+							"string" : "east"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "extension_port_east_fixture"
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : -0.4549388885498047,
+							"y" : 0.0006091892719268799
+						},
+						"radius" : 0.02466397546231747
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "extension_port",
+							"string" : "west"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "extension_port_west_fixture"
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
 							"x" : 0,
 							"y" : 0.45
 						},
@@ -33,29 +79,6 @@
 					"density" : 1,
 					"friction" : 0.2,
 					"name" : "extension_port_north_fixture"
-				},
-				
-				{
-					"circle" : 
-					{
-						"center" : 
-						{
-							"x" : 0,
-							"y" : -0.45
-						},
-						"radius" : 0.02466397546231747
-					},
-					"customProperties" : 
-					[
-						
-						{
-							"name" : "extension_port",
-							"string" : "south"
-						}
-					],
-					"density" : 1,
-					"friction" : 0.2,
-					"name" : "extension_port_south_fixture"
 				},
 				
 				{
@@ -129,16 +152,39 @@
 					"friction" : 0.2,
 					"name" : "power-indicator",
 					"sensor" : true
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : 0,
+							"y" : -0.45
+						},
+						"radius" : 0.02466397546231747
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "extension_port",
+							"string" : "south"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "extension_port_south_fixture"
 				}
 			],
 			"linearVelocity" : 0,
-			"massData-I" : 0.3003014624118805,
+			"massData-I" : 0.3010932505130768,
 			"massData-center" : 
 			{
-				"x" : 0.0002826059062499553,
-				"y" : 0.0003315489157103002
+				"x" : 0.0002831897872965783,
+				"y" : 0.0003340383118484169
 			},
-			"massData-mass" : 2.685499906539917,
+			"massData-mass" : 2.689322233200073,
 			"name" : "cargo-module-body",
 			"position" : 0,
 			"type" : 2

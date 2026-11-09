@@ -16,7 +16,7 @@ use crate::{
     Controller, FreeMode, FreePower, HUD_WIDTH, NATIVE,
     camera::ZoomEnabled,
     enemy::DistressCall,
-    physics::{FLYABLE_SHIP, PhysicsWorlds, SHIP_HALF_SIZE, free_spot, spawn_ship},
+    physics::{FLYABLE_SHIP, MINING_SHIP, PhysicsWorlds, SHIP_HALF_SIZE, free_spot, spawn_ship},
     player::Player,
     terminal::TerminalFonts,
 };
@@ -24,6 +24,8 @@ use crate::{
 // How many characters wide and tall the menu is
 const COLUMNS: u16 = 44;
 const ROWS: u16 = 9;
+// The mining ship is wider than the flyable one, with its drill and claw out to the sides, in meters each way
+const MINING_SHIP_HALF_SIZE: Vec2 = Vec2::new(2., 2.5);
 // How far it is from the top of the screen and from the left edge of the HUD, in pixels of the 4x canvas
 const MARGIN: f32 = 16.;
 
@@ -44,6 +46,7 @@ enum Action {
     Open(Page),
     SpawnEnemyShip,
     SpawnFlyableShip,
+    SpawnMiningShip,
     /// Not there yet
     Disabled,
 }
@@ -96,6 +99,7 @@ impl Page {
             Page::Spawn => vec![
                 ("Enemy ship".to_owned(), Action::SpawnEnemyShip),
                 ("Flyable ship (cockpit, engine, ice)".to_owned(), Action::SpawnFlyableShip),
+                ("Mining ship (+ drill, claw)".to_owned(), Action::SpawnMiningShip),
                 ("Ship beta (not yet)".to_owned(), Action::Disabled),
             ],
         }
@@ -194,10 +198,14 @@ fn work_debug_menu(
             distress_calls.write(DistressCall);
             Some("An enemy ship is on its way.".to_owned())
         }
-        Action::SpawnFlyableShip => {
-            let at = free_spot(&worlds, SHIP_HALF_SIZE);
-            match spawn_ship(&mut commands, &asset_server, &mut worlds, at, FLYABLE_SHIP) {
-                Some(_) => Some("Spawned a flyable ship.".to_owned()),
+        Action::SpawnFlyableShip | Action::SpawnMiningShip => {
+            let (build, name, half_size) = match action {
+                Action::SpawnMiningShip => (MINING_SHIP, "mining ship", MINING_SHIP_HALF_SIZE),
+                _ => (FLYABLE_SHIP, "flyable ship", SHIP_HALF_SIZE),
+            };
+            let at = free_spot(&worlds, half_size);
+            match spawn_ship(&mut commands, &asset_server, &mut worlds, at, build) {
+                Some(_) => Some(format!("Spawned a {name}.")),
                 None => Some("The ship couldn't be spawned.".to_owned()),
             }
         }

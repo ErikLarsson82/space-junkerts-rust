@@ -69,6 +69,47 @@ pub(crate) const DEBRIS: ParticleStyle = ParticleStyle {
     z: IN_FRONT_Z,
 };
 
+// Ice and metal burst in colors of their own when a drill wears them away, as they would be lost in the greens
+const ICE_LIGHT: Color = Color::srgb(0xa8 as f32 / 255., 0xd8 as f32 / 255., 0xf0 as f32 / 255.);
+const ICE: Color = Color::srgb(0x50 as f32 / 255., 0x98 as f32 / 255., 0xd8 as f32 / 255.);
+const ICE_DARK: Color = Color::srgb(0x20 as f32 / 255., 0x50 as f32 / 255., 0x98 as f32 / 255.);
+const METAL_LIGHT: Color = Color::srgb(0xc0 as f32 / 255., 0xc0 as f32 / 255., 0xc0 as f32 / 255.);
+const METAL: Color = Color::srgb(0x80 as f32 / 255., 0x80 as f32 / 255., 0x80 as f32 / 255.);
+const METAL_DARK: Color = Color::srgb(0x48 as f32 / 255., 0x48 as f32 / 255., 0x48 as f32 / 255.);
+
+/// An explosion of shards all around where a drill wore away ice
+pub(crate) const ICE_BURST: ParticleStyle = ParticleStyle {
+    count: (28, 40),
+    colors: &[ICE_LIGHT, ICE, ICE_DARK],
+    speed: (0.5, 3.),
+    spread: PI,
+    seconds: (0.4, 1.),
+    drag: 0.8,
+    z: IN_FRONT_Z,
+};
+
+/// An explosion of filings all around where a drill wore away metal
+pub(crate) const METAL_BURST: ParticleStyle = ParticleStyle {
+    count: (28, 40),
+    colors: &[METAL_LIGHT, METAL, METAL_DARK],
+    speed: (0.5, 3.),
+    spread: PI,
+    seconds: (0.4, 1.),
+    drag: 0.8,
+    z: IN_FRONT_Z,
+};
+
+/// An explosion of rock all around where a drill pulverized a small asteroid
+pub(crate) const PULVERIZED: ParticleStyle = ParticleStyle {
+    count: (35, 50),
+    colors: &[DARKEST, DARK, LIGHT, LIGHTEST],
+    speed: (0.5, 3.5),
+    spread: PI,
+    seconds: (0.4, 1.2),
+    drag: 0.8,
+    z: IN_FRONT_Z,
+};
+
 /// Bits flying everywhere where an enemy ship was wrecked
 pub(crate) const WRECKAGE: ParticleStyle = ParticleStyle {
     count: (40, 60),
