@@ -33,6 +33,9 @@ const PADDING: f32 = 4.;
 /// Where the left edge and the bottom of its background are, in pixels of the minimap, for what goes under it
 pub(crate) const BATTERY_INDICATOR_LEFT: f32 = MARGIN;
 pub(crate) const BATTERY_INDICATOR_BOTTOM: f32 = MARGIN + FRAME.y as f32 + 2. * PADDING;
+/// Where the right edge and the top of its background are, in pixels of the minimap, for what goes beside it
+pub(crate) const BATTERY_INDICATOR_RIGHT: f32 = MARGIN + FRAME.x as f32 + 2. * PADDING;
+pub(crate) const BATTERY_INDICATOR_TOP: f32 = MARGIN;
 const BACKGROUND_COLOR: Color = Color::srgb(0x30 as f32 / 255., 0x62 as f32 / 255., 0x30 as f32 / 255.);
 
 /// A player tried to use something that runs on its battery, and the battery is empty. Or the entity is an on-board

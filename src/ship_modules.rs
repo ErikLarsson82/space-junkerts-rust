@@ -368,7 +368,8 @@ fn build_ship_modules(
         let Some(body) = worlds.get(id).bodies.get(&ship).cloned() else {
             continue;
         };
-        let autobuild = autobuilding.contains(&ship) || worlds.get(id).docked(ship).iter().any(|module| autobuilding.contains(module));
+        // On for any module docked or tethered to it, as they are one ship
+        let autobuild = tethered_to(&worlds, ship).iter().any(|module| autobuilding.contains(module));
         let ports = &mut *ports;
         for port in &mut ports.ports {
             if let PortState::Docked { module, .. } = port.state

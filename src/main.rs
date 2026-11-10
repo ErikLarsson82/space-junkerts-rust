@@ -14,11 +14,13 @@ mod debug_menu;
 mod derelict;
 mod drill_station;
 mod effects;
+mod equipment_bar;
 mod generator;
 mod enemy;
 mod interact;
 mod inventory;
 mod lights;
+mod nicknames;
 mod module_hud;
 mod material_bars;
 mod particles;
@@ -175,7 +177,7 @@ fn main() {
                 debug_menu::DebugMenuPlugin,
             )
         )
-        .add_plugins((ship_drill::ShipDrillPlugin, material_bars::MaterialBarsPlugin, module_hud::ModuleHudPlugin))
+        .add_plugins((ship_drill::ShipDrillPlugin, material_bars::MaterialBarsPlugin, module_hud::ModuleHudPlugin, nicknames::NicknamesPlugin, equipment_bar::EquipmentBarPlugin))
         .add_systems(Startup, spawn_hud)
         // Before Update, so every system in Update sees the buttons pressed in this frame, and only in this frame
         .add_systems(PreUpdate, read_gamepads.after(InputSystems))

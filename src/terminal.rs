@@ -11,7 +11,11 @@ use bevy_tui_texture::{
     Font as TerminalFont, Fonts,
     prelude::{TerminalPlugin, TerminalSystemSet, Tui, TuiRequest},
 };
-use font_kit::{family_name::FamilyName, properties::Properties, source::SystemSource};
+use font_kit::{
+    family_name::FamilyName,
+    properties::{Properties, Weight},
+    source::SystemSource,
+};
 use ratatui::{
     layout::{Constraint, Flex, Layout},
     style::{Style, Stylize},
@@ -32,6 +36,7 @@ use crate::{
     enemy::DistressCall,
     interact::{BatteryCharge, Interactable, ON_BOARD_CAPACITY},
     inventory::{CargoInventory, equipment_name},
+    nicknames::Nickname,
     physics::{
         CargoModule, InWorld, PIXELS_PER_METER, PhysicsWorlds, RawMaterial, ShipAlpha, WideFrameModule, WorldId,
         world_to_meters,
@@ -45,6 +50,16 @@ use crate::{
 
 // Height of a character on the screen, in pixels
 const FONT_PX: u32 = 24;
+// The font of the terminals, by family name, the first of them the system has, or else any monospace font. It has
+// to be monospace, as every character gets a cell of the same width. On Windows there are also "Cascadia Code",
+// with ligatures, "Courier New" and "Lucida Console".
+const TEXT_FONTS: [&str; 2] = ["Cascadia Mono", "Consolas"];
+// Fonts with the menu icons in them, see icon, by family name. Segoe UI Symbol and Segoe UI Emoji are on Windows.
+const SYMBOL_FONTS: [&str; 4] = ["Segoe UI Symbol", "Segoe UI Emoji", "Noto Emoji", "Apple Symbols"];
+// The selected entry of a menu, see highlighted
+const HIGHLIGHT_TEXT: ratatui::style::Color = ratatui::style::Color::Rgb(0x9b, 0xbc, 0x0f);
+// The TUI is drawn lighter than its colors say, so the darkest green of the art comes out as its dark green
+const HIGHLIGHT_BACKGROUND: ratatui::style::Color = ratatui::style::Color::Rgb(0x0f, 0x38, 0x0f);
 
 // How fast charge moves from an astronaut's battery to an on-board battery, in charge per second. The other way it
 // charges to full in FULL_CHARGE_SECONDS.
@@ -175,11 +190,16 @@ impl Views {
     fn new(
         interactables: &Query<(&Interactable, Option<&ChildOf>)>,
         derelicts: &Query<(), With<Derelict>>,
+        nicknames: &Query<&Nickname>,
         worlds: &PhysicsWorlds,
         main_view: &MainView,
     ) -> Self {
         let options = view_options(interactables.iter().map(|(interactable, _)| interactable));
-        let names = view_names(&options, worlds);
+        // The nickname of the module whose portal leads into a world
+        let nickname = |id: WorldId| interactables.iter()
+            .find(|(interactable, _)| interactable.leads_to() == Some(id))
+            .and_then(|(_, parent)| Some(nicknames.get(parent?.parent()).ok()?.0));
+        let names = view_names(&options, worlds, nickname);
         // A derelict module's inside is the world its portal leads into
         let is_derelict = |id: WorldId| interactables.iter().any(|(interactable, parent)| {
             interactable.leads_to() == Some(id) && parent.is_some_and(|parent| derelicts.contains(parent.parent()))
@@ -205,7 +225,7 @@ enum ModuleKind {
 /// module the terminal is in.
 struct ShipPorts<'a> {
     module: Entity,
-    name: Option<&'static str>,
+    name: Option<String>,
     ports: &'a ExtensionPorts,
 }
 
@@ -219,6 +239,7 @@ struct Machines<'w, 's> {
     ship_parts: Query<'w, 's, &'static ShipPart>,
     names: Query<'w, 's, (Has<CargoModule>, Has<WideFrameModule>, Has<ClawModule>, Has<DrillModule>)>,
     drills: Query<'w, 's, &'static mut DrillModule>,
+    nicknames: Query<'w, 's, &'static Nickname>,
 }
 
 impl Machines<'_, '_> {
@@ -239,8 +260,8 @@ impl Machines<'_, '_> {
         let Some(module) = module else {
             return Vec::new();
         };
-        let docked = worlds.worlds.values().flat_map(|world| world.docked(module));
-        std::iter::once(module).chain(docked).collect()
+        // The module first
+        tethered_to(worlds, module)
     }
 
     /// The docking ports of the ship the module is part of, by module, the module's own first
@@ -254,18 +275,30 @@ impl Machines<'_, '_> {
             .collect()
     }
 
-    /// What a ship module is called in the terminal
-    fn name(&self, module: Entity) -> &'static str {
+    /// What a ship module is called in the terminal, with its nickname after it if it has one
+    fn name(&self, module: Entity) -> String {
         if let Ok(part) = self.ship_parts.get(module) {
-            return part.0.name();
+            return part.0.name().to_owned();
         }
-        match self.names.get(module) {
+        let name = match self.names.get(module) {
             Ok((true, ..)) => "cargo module",
             Ok((_, true, ..)) => "wide frame",
             Ok((_, _, true, _)) => "claw",
             Ok((.., true)) => "drill",
             _ => "module",
+        };
+        match self.nicknames.get(module) {
+            Ok(nickname) => nickname.after(name),
+            Err(_) => name.to_owned(),
         }
+    }
+
+    /// What the terminal's own screen is called: the module it is in, when that has a nickname
+    fn screen_title(&self, module: Option<Entity>) -> Option<String> {
+        let module = module.filter(|module| self.nicknames.contains(*module))?;
+        let name = self.name(module);
+        let mut letters = name.chars();
+        letters.next().map(|first| first.to_uppercase().chain(letters).collect())
     }
 
     /// The parts of the spacecraft docked to the ship the module is part of
@@ -361,7 +394,7 @@ impl Menu {
                 let mut entries: Vec<(String, Command)> = Vec::new();
                 for ship in ship_ports {
                     for (index, port) in ship.ports.ports.iter().enumerate() {
-                        let name = match ship.name {
+                        let name = match &ship.name {
                             Some(module) => format!("{} port ({module})", port.name.title()),
                             None => format!("{} port", port.name.title()),
                         };
@@ -611,18 +644,83 @@ pub(crate) struct TerminalFonts(pub(crate) Arc<Fonts>);
 #[derive(Component)]
 struct TerminalUi;
 
+/// The text font, see TEXT_FONTS, regular and bold, with the symbol fonts after it for the icons it doesn't have, see
+/// icon. The icons are drawn in the color of the text, like the rest of it.
+/// The text font comes first in each list, as the first font in a list with a character draws it, and the symbol
+/// fonts have letters too, which are not monospace.
 fn load_terminal_font(mut commands: Commands) {
-    let data = SystemSource::new()
-        .select_best_match(&[FamilyName::Monospace], &Properties::new())
-        .expect("no monospace font found")
-        .load()
-        .expect("failed to load font")
-        .copy_font_data()
-        .expect("failed to copy font data");
-    // Font::new wants &'static [u8]; leaking once at startup is fine here.
-    let data: &'static [u8] = Box::leak(data.to_vec().into_boxed_slice());
-    let font = TerminalFont::new(data).expect("failed to parse font");
-    commands.insert_resource(TerminalFonts(Arc::new(Fonts::new(font, FONT_PX))));
+    let source = SystemSource::new();
+    let families: Vec<FamilyName> = TEXT_FONTS.iter()
+        .map(|family| FamilyName::Title(family.to_string()))
+        .chain([FamilyName::Monospace])
+        .collect();
+    let load = |families: &[FamilyName], properties: &Properties| -> Option<TerminalFont> {
+        let data = source.select_best_match(families, properties).ok()?.load().ok()?.copy_font_data()?;
+        // Font::new wants &'static [u8]; leaking once at startup is fine here.
+        TerminalFont::new(Box::leak(data.to_vec().into_boxed_slice()))
+    };
+    let symbols = || -> Vec<TerminalFont> {
+        // Whichever of them the system has
+        SYMBOL_FONTS.iter().filter_map(|family| load(&[FamilyName::Title(family.to_string())], &Properties::new())).collect()
+    };
+    let regular = Properties::new();
+    let bold = *Properties::new().weight(Weight::BOLD);
+
+    // The text font is also the last resort, for what none of the fonts have
+    let mut fonts = Fonts::new(load(&families, &regular).expect("no monospace font found"), FONT_PX);
+    let symbol_fonts = symbols();
+    if symbol_fonts.is_empty() {
+        warn!("No symbol font found, the terminal icons won't show");
+    }
+    fonts.add_regular_fonts(load(&families, &regular).into_iter().chain(symbol_fonts));
+    fonts.add_bold_fonts(load(&families, &bold).into_iter().chain(symbols()));
+    commands.insert_resource(TerminalFonts(Arc::new(fonts)));
+}
+
+/// The symbol in front of a menu entry, so what it is about is seen at a glance. Each is two characters wide, as is
+/// the blank for an entry without one, so the names line up.
+fn icon(command: Command) -> &'static str {
+    match command {
+        Command::Open(menu) => match menu {
+            Menu::Ship => "🚀",
+            Menu::InventoryCategory | Menu::ModuleInventory => "📦",
+            Menu::AstronautInventory => "🎒",
+            Menu::Craft => "🔧",
+            Menu::Upgrade => "🔼",
+            Menu::BuildShipModule | Menu::ChooseShipModule(..) => "🔨",
+            Menu::SpaceTravel => "🌠",
+            Menu::OperationPanels => "📟",
+            Menu::Pilot => "🎮",
+            Menu::Docking => "🔗",
+            Menu::Recharge => "🔋",
+            Menu::Generator => "⚡",
+            Menu::Camera => "📷",
+            Menu::Handcrank => "🔄",
+            Menu::Root | Menu::Battery | Menu::PowerOff => "  ",
+        },
+        Command::Charge(Charge::Personal) => "🔋",
+        Command::Charge(Charge::OnBoard) => "🔌",
+        Command::Do(task) => match task {
+            Task::Craft(_) => "🔧",
+            Task::MoveToModule => "📥",
+            Task::View(_) => "📷",
+            Task::Upgrade(_) => "🔼",
+            Task::DistressCall => "📡",
+            Task::ToggleDrillStation | Task::ToggleShipDrill => "🔩",
+            Task::RunGenerator(_) => "⚡",
+            Task::StartShipModule(..) => "🔨",
+            Task::ToggleAutobuild => "🤖",
+            Task::Dock => "🔗",
+            Task::Travel => "🚀",
+        },
+        Command::Disabled => "  ",
+    }
+}
+
+/// The selected entry of a menu: light green on dark green, the colors of the art, and bold, which reads more easily
+/// than the text turned round
+pub(crate) fn highlighted(line: Line<'_>) -> Line<'_> {
+    line.fg(HIGHLIGHT_TEXT).bg(HIGHLIGHT_BACKGROUND).bold()
 }
 
 /// Spawns a player's screen the first time it opens a terminal, then shows and hides it.
@@ -678,7 +776,7 @@ fn stretch_terminal(mut images: Query<&mut ImageNode, (With<TerminalUi>, Added<I
 fn choose_in_terminals(
     mut commands: Commands,
     mut players: Query<(&ControllerInput, &mut TerminalScreen, &InWorld, &Transform, &mut RawStorage, &mut Player, &mut Upgrades)>,
-    mut modules: Query<(&mut RawStorage, &InWorld, &Transform), Without<TerminalScreen>>,
+    mut modules: Query<(Entity, &mut RawStorage, &InWorld, &Transform), Without<TerminalScreen>>,
     mut cargo_holds: Query<(&InWorld, &mut CargoInventory)>,
     powered: Query<(), With<Powered>>,
     interactables: Query<(&Interactable, Option<&ChildOf>)>,
@@ -691,7 +789,7 @@ fn choose_in_terminals(
     mut machines: Machines,
     mut victories: MessageWriter<Victory>,
 ) {
-    let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
+    let views = Views::new(&interactables, &derelicts, &machines.nicknames, &worlds, &main_view);
     for (controller_input, mut screen, in_world, transform, mut carried, mut player, mut upgrades) in &mut players {
         if !screen.open {
             continue;
@@ -705,7 +803,7 @@ fn choose_in_terminals(
         }
         let module = machines.kind(screen.module);
         // The other modules are tethered to it, so the modules are looked up as the player isn't one of them
-        let ice_in = |entity| modules.get(entity).ok().map(|(stored, ..)| stored.count(RawMaterial::Ice));
+        let ice_in = |entity| modules.get(entity).ok().map(|(_, stored, ..)| stored.count(RawMaterial::Ice));
         let fuel = Fuel::new(screen.module.map_or(0, |module| spacecraft::tethered_ice(&worlds, module, ice_in)), free.0);
         let spacecraft = machines.spacecraft(&worlds, screen.module);
         let drill = machines.ship_drill_on(&worlds, screen.module);
@@ -786,30 +884,42 @@ fn choose_in_terminals(
             }
             continue;
         }
-        let Some((mut stored, module_world, module_transform)) = screen.module.and_then(|module| modules.get_mut(module).ok()) else {
+        let Some((module, module_world, module_transform)) = screen.module
+            .and_then(|module| modules.get(module).ok())
+            .map(|(module, _, module_world, module_transform)| (module, module_world.0, *module_transform))
+        else {
             screen.message = Some("No ship module connected.".into());
             continue;
         };
+        // What the whole ship stores, the module's own first, which crafting and upgrades take from together
+        let ship = machines.ship_modules(&worlds, Some(module));
+        let mut ship_storages: Vec<(Entity, Mut<RawStorage>)> = modules.iter_mut()
+            .filter(|(entity, ..)| ship.contains(entity))
+            .map(|(entity, stored, ..)| (entity, stored))
+            .collect();
+        ship_storages.sort_by_key(|(entity, _)| *entity != module);
+        let mut stores: Vec<&mut RawStorage> = ship_storages.iter_mut().map(|(_, stored)| &mut **stored).collect();
         screen.message = Some(match task {
             Task::Craft(recipe) => {
                 // The cargo hold of the module, which the terminal is inside of along with the player
                 let holds = cargo_holds.iter_mut().filter(|(hold_world, _)| hold_world.0 == in_world.0);
-                craft(recipe, &mut stored, holds.map(|(_, hold)| hold), free.0)
+                craft(recipe, &mut stores, holds.map(|(_, hold)| hold), free.0)
             }
-            Task::MoveToModule => match carried.move_into(&mut stored) {
+            // Into the module's own storage
+            Task::MoveToModule => match carried.move_into(stores[0]) {
                 0 if carried.total() == 0 => "You carry no raw materials.".into(),
                 0 => "The ship module has no room for what you carry.".into(),
                 moved => {
                     let position = world_to_meters(in_world.0, transform.translation.truncate());
                     commands.trigger(Gain { world: in_world.0, position, amount: moved, material: None });
                     // And on the outside of the module, for whoever watches it from where it floats
-                    let position = world_to_meters(module_world.0, module_transform.translation.truncate());
-                    commands.trigger(Gain { world: module_world.0, position, amount: moved, material: None });
+                    let position = world_to_meters(module_world, module_transform.translation.truncate());
+                    commands.trigger(Gain { world: module_world, position, amount: moved, material: None });
                     format!("Moved {moved} to the ship module.")
                 }
             },
             Task::Upgrade(upgrade) => {
-                apply_upgrade(upgrade, &mut stored, &mut player, &mut upgrades, &mut carried, sandbox.0 || free.0)
+                apply_upgrade(upgrade, &mut stores, &mut player, &mut upgrades, &mut carried, sandbox.0 || free.0)
             }
             // Only there to choose when the spacecraft can travel. The ice stays where it is, as the game carries on.
             Task::Travel => {
@@ -830,31 +940,32 @@ fn choose_in_terminals(
     }
 }
 
-/// Makes `recipe` from what `stored` has, and puts it in the first of `holds` with room for it. Gives how it went.
+/// Makes `recipe` from what `stores` have together, and puts it in the first of `holds` with room for it. Gives how it
+/// went.
 fn craft<'a>(
     recipe: Recipe,
-    stored: &mut RawStorage,
+    stores: &mut [&mut RawStorage],
     mut holds: impl Iterator<Item = Mut<'a, CargoInventory>>,
     free: bool,
 ) -> String {
     let name = equipment_name(recipe.equipment());
-    if !free && !recipe.can_afford(stored) {
+    if !free && !recipe.can_afford(stores) {
         return format!("Not enough materials for {name}.");
     }
     if !holds.any(|mut hold| hold.put(recipe.equipment())) {
         return "The cargo hold is full.".into();
     }
     if !free {
-        recipe.pay(stored);
+        recipe.pay(stores);
     }
     format!("{name} is in the cargo hold.")
 }
 
-/// Gives `player` the next level of the upgrade, paid for from what `stored` has, or for free in sandbox mode and
-/// free mode. Gives how it went.
+/// Gives `player` the next level of the upgrade, paid for from what `stores` have together, or for free in sandbox
+/// mode and free mode. Gives how it went.
 fn apply_upgrade(
     upgrade: Upgrade,
-    stored: &mut RawStorage,
+    stores: &mut [&mut RawStorage],
     player: &mut Player,
     upgrades: &mut Upgrades,
     carried: &mut RawStorage,
@@ -866,10 +977,10 @@ fn apply_upgrade(
     }
     if !free {
         let cost = upgrade.cost(level + 1);
-        if !can_afford(&cost, stored) {
+        if !can_afford(&cost, stores) {
             return format!("Not enough materials for {}.", upgrade.name());
         }
-        pay(&cost, stored);
+        pay(&cost, stores);
     }
     upgrades.raise(upgrade);
     match upgrade {
@@ -1004,9 +1115,18 @@ fn draw_terminals(
     mut flashed: ResMut<FlashedPorts>,
 ) {
     flashed.0.clear();
-    let views = Views::new(&interactables, &derelicts, &worlds, &main_view);
+    let views = Views::new(&interactables, &derelicts, &machines.nicknames, &worlds, &main_view);
     // An astronaut tethered to a module isn't one, so what it carries isn't fuel
     let ice_in = |entity| storages.get(entity).ok().filter(|_| !players.contains(entity)).map(|stored| stored.count(RawMaterial::Ice));
+    // What the whole ship the screen's module is part of stores together, not what the astronauts tethered to it carry
+    let ship_stored = |screen: &TerminalScreen| {
+        let ship = machines.ship_modules(&worlds, screen.module);
+        let stored: Vec<&RawStorage> = ship.iter()
+            .filter(|entity| !players.contains(**entity))
+            .filter_map(|entity| storages.get(*entity).ok())
+            .collect();
+        (!stored.is_empty()).then(|| RawStorage::pooled(stored))
+    };
     for (screen, player, carried, parts, upgrades, controller_input, in_world) in &players {
         let Some(tui) = parts.terminal.and_then(|terminal| terminals.get_mut(terminal).ok()) else {
             continue;
@@ -1020,10 +1140,7 @@ fn draw_terminals(
         }
         match screen.menu {
             Menu::AstronautInventory => draw_inventory(tui, "Astronaut inventory", Some(carried)),
-            Menu::ModuleInventory => {
-                let stored = screen.module.and_then(|module| storages.get(module).ok());
-                draw_inventory(tui, "Ship module inventory", stored);
-            }
+            Menu::ModuleInventory => draw_inventory(tui, "Ship module inventory", ship_stored(screen).as_ref()),
             Menu::Pilot => draw_pilot(tui, screen.module.is_some(), controller_input.ship_thrust > 0.),
             Menu::Handcrank => {
                 let charge = on_board.iter().find(|(battery_world, _)| battery_world.0 == in_world.0);
@@ -1034,7 +1151,7 @@ fn draw_terminals(
                 draw_recharge(tui, charge.map(|(_, charge)| charge.0));
             }
             _ => {
-                let stored = screen.module.and_then(|module| storages.get(module).ok());
+                let stored = ship_stored(screen);
                 let module = machines.kind(screen.module);
                 let fuel = Fuel::new(screen.module.map_or(0, |module| spacecraft::tethered_ice(&worlds, module, ice_in)), free.0);
                 let spacecraft = machines.spacecraft(&worlds, screen.module);
@@ -1058,7 +1175,7 @@ fn draw_terminals(
                         .map(|generator| generator_status(generator, fuel.ice)),
                     _ => None,
                 };
-                draw_terminal(screen, tui, player, &batteries, stored, upgrades, &entries, sandbox.0, free.0, details);
+                draw_terminal(screen, tui, player, &batteries, stored.as_ref(), upgrades, &entries, sandbox.0, free.0, details, machines.screen_title(screen.module));
             }
         }
     }
@@ -1146,17 +1263,19 @@ fn draw_terminal(
     free: bool,
     // What goes under the menu when nothing selected in it has anything to show there
     details: Option<Paragraph<'static>>,
+    // What the screen is called where it has no title of its own, as in Cargo module "Agnes"
+    screen_title: Option<String>,
 ) {
     let lines: Vec<Line> = entries.iter().enumerate()
         .map(|(index, (name, command))| {
             let charging = matches!(command, Command::Charge(charge) if screen.charging == Some(*charge));
             let name = if charging { format!("{name} (charging)") } else { name.to_string() };
-            let line = if index == screen.selected {
-                Line::from(format!("> {name}")).reversed()
-            } else {
-                Line::from(format!("  {name}"))
-            };
-            if matches!(command, Command::Disabled) { line.dark_gray() } else { line }
+            let line = Line::from(format!("{} {} {name} ", if index == screen.selected { "▶" } else { " " }, icon(*command)));
+            match (index == screen.selected, command) {
+                (_, Command::Disabled) if index != screen.selected => line.dark_gray(),
+                (true, _) => highlighted(line),
+                _ => line,
+            }
         })
         .collect();
     let on_board = screen.battery.and_then(|battery| batteries.get(battery).ok());
@@ -1198,7 +1317,7 @@ fn draw_terminal(
             Menu::SpaceTravel => "Space travel".to_owned(),
             Menu::Recharge => "Recharge astronauts".to_owned(),
             Menu::Generator => "Generator".to_owned(),
-            _ => "Terminal".to_owned(),
+            _ => screen_title.unwrap_or_else(|| "Terminal".to_owned()),
         };
         let menu = Paragraph::new(lines).block(Block::bordered().title(title));
         // The menu, what goes with it under that, and how the last task went at the bottom
@@ -1327,7 +1446,7 @@ fn ship_module_status(ship_ports: &[ShipPorts]) -> Paragraph<'static> {
         let PortState::Building { module, .. } = port.state else {
             continue;
         };
-        let on = ship.name.map_or(String::new(), |name| format!(" ({name})"));
+        let on = ship.name.as_ref().map_or(String::new(), |name| format!(" ({name})"));
         lines.push(Line::from(format!("{} port{on}: {}", port.name.title(), module.name().to_lowercase())));
         for (material, delivered, needed) in port.progress() {
             let line = Line::from(format!("  {:<18}{:>6}", material_name(material), format!("{delivered}/{needed}")));

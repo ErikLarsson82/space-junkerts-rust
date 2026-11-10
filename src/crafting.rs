@@ -48,13 +48,13 @@ impl Recipe {
         }
     }
 
-    pub(crate) fn can_afford(self, storage: &RawStorage) -> bool {
-        can_afford(self.cost(), storage)
+    pub(crate) fn can_afford(self, storages: &[&mut RawStorage]) -> bool {
+        can_afford(self.cost(), storages)
     }
 
-    /// Takes the cost out of `storage`. Only call it when it can afford it.
-    pub(crate) fn pay(self, storage: &mut RawStorage) {
-        pay(self.cost(), storage);
+    /// Takes the cost out of `storages`. Only call it when they can afford it.
+    pub(crate) fn pay(self, storages: &mut [&mut RawStorage]) {
+        pay(self.cost(), storages);
     }
 }
 
@@ -121,14 +121,41 @@ impl Upgrades {
     }
 }
 
-/// `storage` has all of `cost`
-pub(crate) fn can_afford(cost: &[(RawMaterial, u32)], storage: &RawStorage) -> bool {
-    cost.iter().all(|&(material, amount)| storage.count(material) >= amount)
+/// `storages` together have all of `cost`, as the ship modules of a ship do
+pub(crate) fn can_afford(cost: &[(RawMaterial, u32)], storages: &[&mut RawStorage]) -> bool {
+    cost.iter().all(|&(material, amount)| storages.iter().map(|storage| storage.count(material)).sum::<u32>() >= amount)
 }
 
-/// Takes `cost` out of `storage`. Only call it when it can afford it.
-pub(crate) fn pay(cost: &[(RawMaterial, u32)], storage: &mut RawStorage) {
+/// Takes `cost` out of `storages`, as much as it can from the first one first. Only call it when they can afford it.
+pub(crate) fn pay(cost: &[(RawMaterial, u32)], storages: &mut [&mut RawStorage]) {
     for &(material, amount) in cost {
-        storage.take(material, amount);
+        let mut left = amount;
+        for storage in storages.iter_mut() {
+            left -= storage.take(material, left);
+            if left == 0 {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cost two storages only have together is taken from the first one first, and then from the other
+    #[test]
+    fn pays_from_several_storages() {
+        let (mut own, mut other) = (RawStorage::new(10), RawStorage::new(10));
+        own.add(RawMaterial::Metal);
+        for _ in 0..3 {
+            other.add(RawMaterial::Metal);
+        }
+        let cost = [(RawMaterial::Metal, 3)];
+        assert!(!can_afford(&cost, &[&mut own]));
+        let mut storages = [&mut own, &mut other];
+        assert!(can_afford(&cost, &storages));
+        pay(&cost, &mut storages);
+        assert_eq!((own.count(RawMaterial::Metal), other.count(RawMaterial::Metal)), (0, 1));
     }
 }

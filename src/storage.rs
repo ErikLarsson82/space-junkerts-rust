@@ -27,6 +27,18 @@ impl RawStorage {
         Self { counts: [0; RawMaterial::ALL.len()], capacities: [capacity; RawMaterial::ALL.len()] }
     }
 
+    /// What `storages` store together, and have room for together
+    pub(crate) fn pooled<'a>(storages: impl IntoIterator<Item = &'a RawStorage>) -> Self {
+        let mut pooled = Self::new(0);
+        for storage in storages {
+            for material in RawMaterial::ALL {
+                pooled.counts[material as usize] += storage.count(material);
+                pooled.capacities[material as usize] += storage.capacity(material);
+            }
+        }
+        pooled
+    }
+
     pub(crate) fn count(&self, material: RawMaterial) -> u32 {
         self.counts[material as usize]
     }

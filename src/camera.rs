@@ -1,6 +1,7 @@
 use bevy::{camera::{ScalingMode, Viewport, visibility::RenderLayers}, prelude::*};
 
 use crate::{
+    nicknames::Nickname,
     ControllerInput, HUD_WIDTH, NATIVE, Sandbox,
     interact::Interactable,
     physics::{self, InWorld, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds, WorldId, meters_to_world},
@@ -220,8 +221,13 @@ pub(crate) fn view_options<'a>(interactables: impl Iterator<Item = &'a Interacta
 }
 
 /// A name for each of `options`, from the RUBE file of its world: "cargo-module-layout" is "Cargo module".
-/// Where several have the same name they are numbered in order, "Cargo module #1" and "Cargo module #2".
-pub(crate) fn view_names(options: &[WorldId], worlds: &PhysicsWorlds) -> Vec<String> {
+/// A world inside a module with a nickname has it after its name, as in Cargo module "Agnes", see `nickname`.
+/// Where several others have the same name they are numbered in order, "Cargo module #1" and "Cargo module #2".
+pub(crate) fn view_names(
+    options: &[WorldId],
+    worlds: &PhysicsWorlds,
+    nickname: impl Fn(WorldId) -> Option<&'static str>,
+) -> Vec<String> {
     let names: Vec<String> = options.iter()
         .map(|id| {
             let name = worlds.get(*id).name.trim_end_matches("-layout").replace('-', " ");
@@ -229,12 +235,17 @@ pub(crate) fn view_names(options: &[WorldId], worlds: &PhysicsWorlds) -> Vec<Str
             letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
         })
         .collect();
-    names.iter().enumerate()
-        .map(|(index, name)| {
-            if names.iter().filter(|other| *other == name).count() == 1 {
+    // The ones without a nickname are numbered among themselves
+    let unnamed: Vec<Option<&String>> = options.iter().zip(&names).map(|(id, name)| nickname(*id).is_none().then_some(name)).collect();
+    options.iter().zip(&names).enumerate()
+        .map(|(index, (id, name))| {
+            if let Some(nickname) = nickname(*id) {
+                return Nickname(nickname).after(name);
+            }
+            if unnamed.iter().filter(|other| **other == Some(name)).count() == 1 {
                 return name.clone();
             }
-            let number = names[..=index].iter().filter(|other| *other == name).count();
+            let number = unnamed[..=index].iter().filter(|other| **other == Some(name)).count();
             format!("{name} #{number}")
         })
         .collect()

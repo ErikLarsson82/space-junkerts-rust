@@ -18,11 +18,11 @@ use crate::{
     enemy::DistressCall,
     physics::{FLYABLE_SHIP, MINING_SHIP, PhysicsWorlds, SHIP_HALF_SIZE, free_spot, spawn_ship},
     player::Player,
-    terminal::TerminalFonts,
+    terminal::{TerminalFonts, highlighted},
 };
 
 // How many characters wide and tall the menu is
-const COLUMNS: u16 = 44;
+const COLUMNS: u16 = 48;
 const ROWS: u16 = 9;
 // The mining ship is wider than the flyable one, with its drill and claw out to the sides, in meters each way
 const MINING_SHIP_HALF_SIZE: Vec2 = Vec2::new(2., 2.5);
@@ -91,16 +91,16 @@ impl Page {
     fn entries(self, toggles: &Toggles) -> Vec<(String, Action)> {
         match self {
             Page::Main => vec![
-                (format!("Everything free, builds at once: {}", on_off(toggles.free_mode)), Action::ToggleFreeMode),
-                (format!("Free power: {}", on_off(toggles.free_power)), Action::ToggleFreePower),
-                (format!("Zoom main view, right stick: {}", on_off(toggles.zoom)), Action::ToggleZoom),
-                ("Spawn...".to_owned(), Action::Open(Page::Spawn)),
+                (format!("🔧 Everything free, builds at once: {}", on_off(toggles.free_mode)), Action::ToggleFreeMode),
+                (format!("🔋 Free power: {}", on_off(toggles.free_power)), Action::ToggleFreePower),
+                (format!("🔍 Zoom main view, right stick: {}", on_off(toggles.zoom)), Action::ToggleZoom),
+                ("🚀 Spawn...".to_owned(), Action::Open(Page::Spawn)),
             ],
             Page::Spawn => vec![
-                ("Enemy ship".to_owned(), Action::SpawnEnemyShip),
-                ("Flyable ship (cockpit, engine, ice)".to_owned(), Action::SpawnFlyableShip),
-                ("Mining ship (+ drill, claw)".to_owned(), Action::SpawnMiningShip),
-                ("Ship beta (not yet)".to_owned(), Action::Disabled),
+                ("👾 Enemy ship".to_owned(), Action::SpawnEnemyShip),
+                ("🚀 Flyable ship (cockpit, engine, ice)".to_owned(), Action::SpawnFlyableShip),
+                ("🔩 Mining ship (+ drill, claw)".to_owned(), Action::SpawnMiningShip),
+                ("   Ship beta (not yet)".to_owned(), Action::Disabled),
             ],
         }
     }
@@ -266,9 +266,9 @@ fn draw_debug_menu(
         let mut lines: Vec<Line> = entries.iter().enumerate()
             .map(|(index, (name, action))| {
                 let selected = index == menu.selected;
-                let line = Line::from(format!("{} {name}", if selected { ">" } else { " " }));
+                let line = Line::from(format!("{} {name} ", if selected { "▶" } else { " " }));
                 match (selected, action) {
-                    (true, _) => line.reversed(),
+                    (true, _) => highlighted(line),
                     (false, Action::Disabled) => line.dark_gray(),
                     (false, _) => line,
                 }

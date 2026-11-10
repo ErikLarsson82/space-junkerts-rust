@@ -4,9 +4,11 @@
 Arbetshypotesen är att jag renderar fullskärm 2560x1440, men många assets är 1280x720 och dubblerade i storlek samt pixel perfect-placerade (exempelvis bakgrund eller ram, samt UI-element).
 
 ## TODO
-- Batteri-animation i modul
-- Ta bort två cargo holds i samma modul
-- Rename Cargo module till Operations hub
+
+
+- Rename Cargo module till Operations hub, hmm!?
+- Lös bugg där man inte ser den tethrade moduels byggande moduler
+- Dom delar inte batteri heller
 - Cargo module har bara ett cargo som man kan loota om man ger den ström (och inte massa TUI)
 - Sorta TUI i olika kategorier
 

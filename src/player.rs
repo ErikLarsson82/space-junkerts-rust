@@ -187,6 +187,11 @@ impl Player {
         self.in_hands = equipment;
         self.active = false;
     }
+
+    /// The equipment the player carries, in the order North switches through it
+    pub(crate) fn carried(&self) -> &[Equipment] {
+        &self.carried
+    }
 }
 
 /// The entities that belong to a player
