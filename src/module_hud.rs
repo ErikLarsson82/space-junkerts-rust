@@ -1,7 +1,8 @@
 //! The starting cargo module shows how its ship is doing on its hull, with cargo-module-hud drawn over its art: small
 //! bars for the raw materials the whole ship stores, see material_bars.rs, a tiny battery for its on-board battery,
 //! which steps down and blinks when it runs empty like the other battery animations, and a lightning bolt that lights
-//! up while its generator is active, oxidizing ice into fuel or burning fuel into charge.
+//! up while a generator of the ship is active, oxidizing ice into fuel or burning fuel into charge. Any generator
+//! tethered or docked to it counts, as the on-board batteries share their charge.
 //! Not here: the generator is in generator.rs, and the on-board battery in interact.rs.
 
 use bevy::prelude::*;
@@ -13,6 +14,7 @@ use crate::{
     material_bars::{ART_PIXEL, Bar, BarLayout, BarSprites, fill_bar_sprites, ship_materials, spawn_bar_sprites},
     physics::{InWorld, PhysicsWorlds},
     player::Player,
+    spacecraft::tethered_to,
     storage::RawStorage,
 };
 
@@ -118,14 +120,15 @@ fn show_module_huds(
     time: Res<Time>,
     art: Res<HudArt>,
     worlds: NonSend<PhysicsWorlds>,
-    mut modules: Query<(Entity, &mut HudParts, Option<&Generator>, &Children)>,
+    mut modules: Query<(Entity, &mut HudParts, &Children)>,
+    generators: Query<&Generator>,
     portals: Query<&Interactable>,
     batteries: Query<(&InWorld, &BatteryCharge)>,
     storages: Query<&RawStorage, Without<Player>>,
     mut bar_sprites: Query<(&mut Sprite, &mut Transform), With<Bar>>,
     mut sprites: Query<(&mut Sprite, &mut Visibility), Without<Bar>>,
 ) {
-    for (module, mut parts, generator, children) in &mut modules {
+    for (module, mut parts, children) in &mut modules {
         fill_bar_sprites(&parts.bars, ship_materials(&worlds, module, &storages), &mut bar_sprites);
 
         // The on-board battery is in the world the module's portal leads into
@@ -145,7 +148,10 @@ fn show_module_huds(
         }
 
         if let Ok((mut sprite, _)) = sprites.get_mut(parts.generation) {
-            let image = if generator.is_some_and(Generator::active) { &art.generation_on } else { &art.generation_off };
+            // Any generator of the ship, as their charge is shared between the on-board batteries, see power.rs
+            let active = tethered_to(&worlds, module).iter()
+                .any(|entity| generators.get(*entity).is_ok_and(Generator::active));
+            let image = if active { &art.generation_on } else { &art.generation_off };
             if sprite.image != *image {
                 sprite.image = image.clone();
             }

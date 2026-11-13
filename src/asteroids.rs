@@ -3,8 +3,10 @@
 //! and the drill module of a ship mostly asteroid-c, see STATION_ODDS and SHIP_DRILL_ODDS.
 //! Breaking one up, by chomping it or hitting it hard enough, splits an asteroid-c into asteroid-b and an asteroid-b
 //! into asteroid-a, which fly apart. Only an asteroid-a leaves a raw material.
-//! Every new asteroid, and every new raw material, is immune for IMMUNE_SECONDS: drills, claws and hits do nothing to
-//! it meanwhile, and it blinks. After that a drill pulverizes a small asteroid, and wears away ice and metal, and
+//! Every new asteroid, and every new raw material, is immune for IMMUNE_SECONDS: drills and hits do nothing to it
+//! meanwhile, and it blinks. Claws wait out less of it the better they are, see Immune::keeps_off: the handheld claw
+//! all of it without upgrades and little of it upgraded, and the claw module none of it.
+//! After that a drill pulverizes a small asteroid, and wears away ice and metal, and
 //! nothing at all is left of them.
 //! Not here: the drills are in tools.rs, drill_station.rs and ship_drill.rs, and the claws in tools.rs and claw.rs.
 
@@ -19,7 +21,7 @@ use crate::{
 };
 
 // How long a new asteroid or raw material is immune, and how often it blinks meanwhile, in seconds
-const IMMUNE_SECONDS: f32 = 1.;
+pub(crate) const IMMUNE_SECONDS: f32 = 1.;
 const IMMUNE_BLINK_SECONDS: f32 = 0.15;
 // How see-through it is when it blinks
 const IMMUNE_BLINK_ALPHA: f32 = 0.55;
@@ -88,6 +90,13 @@ pub(crate) struct Immune(f32);
 impl Default for Immune {
     fn default() -> Self {
         Self(IMMUNE_SECONDS)
+    }
+}
+
+impl Immune {
+    /// It still keeps off something that waits out only the first `seconds` of its immunity, as a claw does
+    pub(crate) fn keeps_off(immune: Option<&Immune>, seconds: f32) -> bool {
+        immune.is_some_and(|immune| IMMUNE_SECONDS - immune.0 < seconds)
     }
 }
 

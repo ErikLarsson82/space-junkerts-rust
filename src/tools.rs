@@ -8,7 +8,7 @@ use box2d_rs::{b2_body::{B2bodyType, BodyPtr}, b2_math::B2vec2};
 use crate::{
     ControllerInput, FreePower,
     battery_indicator::BatteryEmpty,
-    asteroids::{AsteroidKind, Immune, break_asteroid, pulverize, spawn_asteroid, wear_away, wears_away},
+    asteroids::{AsteroidKind, IMMUNE_SECONDS, Immune, break_asteroid, pulverize, spawn_asteroid, wear_away, wears_away},
     physics::{
         self, Asteroid, InWorld, LinkKind, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds, RawMaterial, UserData,
         WorldId, meters_to_world, spawn_prefab, to_b2, to_vec2,
@@ -73,6 +73,10 @@ const EMP_RING_SECONDS: f32 = 0.3;
 const CLAW_JAWS: (Vec2, f32) = (Vec2::new(0.4, 0.), 0.2);
 // Each upgrade of the claw makes its jaws this much bigger, in meters. They grow forward, away from the astronaut.
 const CLAW_JAWS_PER_UPGRADE: f32 = 0.08;
+// How much of the immunity of something new the handheld claw waits out before it takes it, in seconds: all of it
+// without upgrades, and little of it once it is upgraded at all. See Immune::keeps_off.
+const CLAW_IMMUNE_SECONDS: f32 = IMMUNE_SECONDS;
+const UPGRADED_CLAW_IMMUNE_SECONDS: f32 = 0.15;
 // Each upgrade of the drill makes the time it takes this much of what it was
 const DRILL_TIME_PER_UPGRADE: f32 = 0.7;
 
@@ -294,15 +298,16 @@ fn emp_blast(world: &PhysicsWorld, own: &BodyPtr<UserData>) {
 /// While the handheld claw is in use, it takes in the raw materials in its jaws, right in front of the astronaut, into
 /// what the player carries. What doesn't fit is left where it is. Upgraded it chomps the small asteroids there too,
 /// see claw_level_for, and leaves what they break up into in front of it, for it to take in once it is no longer
-/// immune. It doesn't touch what is still immune.
+/// immune to it. Without upgrades it waits out all of the immunity of something new, upgraded only a little of it, see
+/// CLAW_IMMUNE_SECONDS.
 /// Before the step, as bodies can't be destroyed during it.
 fn use_claws(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut worlds: NonSendMut<PhysicsWorlds>,
     mut players: Query<(Entity, &Player, &InWorld, &mut RawStorage, &Upgrades)>,
-    small_asteroids: Query<&AsteroidKind, Without<Immune>>,
-    materials: Query<&RawMaterial, Without<Immune>>,
+    small_asteroids: Query<(&AsteroidKind, Option<&Immune>)>,
+    materials: Query<(&RawMaterial, Option<&Immune>)>,
 ) {
     for (entity, player, in_world, mut storage, upgrades) in &mut players {
         if player.in_hands != Some(Equipment::Claw) || !player.active {
@@ -319,12 +324,16 @@ fn use_claws(
             .collect();
 
         let level = upgrades.level(Upgrade::Claw);
+        let waits = if level == 0 { CLAW_IMMUNE_SECONDS } else { UPGRADED_CLAW_IMMUNE_SECONDS };
         for caught in in_jaws {
-            if let Ok(&kind) = small_asteroids.get(caught) {
-                if claw_level_for(kind).is_some_and(|needed| level >= needed) {
+            if let Ok((&kind, immune)) = small_asteroids.get(caught) {
+                if !Immune::keeps_off(immune, waits) && claw_level_for(kind).is_some_and(|needed| level >= needed) {
                     break_asteroid(&mut commands, &asset_server, &mut worlds, in_world.0, caught, kind, &CLAW_YIELD);
                 }
-            } else if let Ok(&material) = materials.get(caught) {
+            } else if let Ok((&material, immune)) = materials.get(caught) {
+                if Immune::keeps_off(immune, waits) {
+                    continue;
+                }
                 let world = worlds.get_mut(in_world.0);
                 // Another player may have taken it already in this step
                 if !world.bodies.contains_key(&caught) || !storage.add(material) {

@@ -1,8 +1,9 @@
 //! Which modules have power, and the batteries it comes from. A module runs on the on-board battery inside it, or on
 //! the battery an astronaut holds close to it. Power also goes along tethers and docks, so a module tethered or docked
 //! to something powered runs on the same battery. Every module that runs on a handheld battery drains it, while an
-//! on-board battery is only drained by what it is used for. A light on each module pulses while it has power. In free
-//! mode the batteries don't drain.
+//! on-board battery is only drained by what it is used for. On-board batteries tethered or docked together share their
+//! charge, evening out over time. A light on each module pulses while it has power. In free mode the batteries don't
+//! drain.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -14,6 +15,7 @@ use crate::{
     interact::{BatteryCharge, Interactable},
     physics::{ART_PIXELS_PER_METER, InWorld, PIXELS_PER_METER, PhysicsWorlds, UserData, WorldId},
     player::{Equipment, Player},
+    spacecraft::tethered_to,
 };
 
 // One pixel of the 1x art
@@ -32,6 +34,9 @@ const SHARE_PER_SECOND: f32 = 50.;
 // How much charge each module that runs on a handheld battery takes from it, per second.
 // The battery an astronaut carries holds 100, and lasts 200 s for one module.
 const HANDHELD_DRAIN_PER_SECOND: f32 = 0.5;
+// How fast charge flows between on-board batteries tethered or docked together, in charge per second. A full one
+// evens out with an empty one in about 12 s.
+const ON_BOARD_SHARE_PER_SECOND: f32 = 20.;
 const RANGE_COLOR: Color = Color::srgba(0x9b as f32 / 255., 0xbc as f32 / 255., 0x0f as f32 / 255., 0.25);
 
 /// A module that runs on power, and is Powered while a battery gives it some
@@ -272,6 +277,67 @@ fn share_handheld_power(
     }
 }
 
+/// The on-board batteries of modules tethered or docked together share their charge: it flows from the fullest to the
+/// emptiest, ON_BOARD_SHARE_PER_SECOND, until they are even. None of it is lost, and each keeps what it has when they
+/// are parted.
+fn share_on_board_charge(
+    time: Res<Time>,
+    worlds: NonSend<PhysicsWorlds>,
+    // Charge due to flow that is less than a whole unit yet, the same for every group of batteries
+    mut due: Local<f32>,
+    modules: Query<(Entity, Option<&Children>), With<UsesPower>>,
+    portals: Query<&Interactable>,
+    mut on_board: Query<(Entity, &InWorld, &mut BatteryCharge)>,
+) {
+    *due += ON_BOARD_SHARE_PER_SECOND * time.delta_secs();
+    let whole = *due as u32;
+    if whole == 0 {
+        return;
+    }
+    *due -= whole as f32;
+
+    // The on-board battery of each module, which is in the world the module's portal leads into
+    let battery_of: HashMap<Entity, Entity> = modules.iter()
+        .filter_map(|(module, children)| {
+            let inside: Vec<WorldId> = children.into_iter().flatten()
+                .filter_map(|child| portals.get(*child).ok()?.leads_to())
+                .collect();
+            let (battery, ..) = on_board.iter().find(|(_, in_world, _)| inside.contains(&in_world.0))?;
+            Some((module, battery))
+        })
+        .collect();
+
+    let mut seen: HashSet<Entity> = HashSet::new();
+    for &module in battery_of.keys() {
+        if seen.contains(&module) {
+            continue;
+        }
+        let group = tethered_to(&worlds, module);
+        let mut batteries: Vec<Entity> = group.iter().filter_map(|entity| battery_of.get(entity).copied()).collect();
+        seen.extend(group);
+        batteries.sort();
+        batteries.dedup();
+        if batteries.len() < 2 {
+            continue;
+        }
+        // A unit at a time from the fullest to the emptiest, so it evens out however many there are
+        for _ in 0..whole {
+            let charge = |battery: &Entity| on_board.get(*battery).map_or(0, |(.., charge)| charge.0);
+            let (Some(fullest), Some(emptiest)) = (batteries.iter().max_by_key(|battery| charge(battery)), batteries.iter().min_by_key(|battery| charge(battery))) else {
+                break;
+            };
+            if charge(fullest) < charge(emptiest) + 2 {
+                break;
+            }
+            let Ok([(.., mut giver), (.., mut taker)]) = on_board.get_many_mut([*fullest, *emptiest]) else {
+                break;
+            };
+            giver.0 -= 1;
+            taker.0 += 1;
+        }
+    }
+}
+
 /// A faint ring round each astronaut whose battery is giving power, as far as it reaches
 fn draw_handheld_range(players: Query<(&Player, &Transform)>, mut gizmos: Gizmos) {
     for (player, transform) in &players {
@@ -285,6 +351,6 @@ pub struct PowerPlugin;
 
 impl Plugin for PowerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (distribute_power, share_handheld_power, pulse_power_indicators, draw_handheld_range));
+        app.add_systems(Update, (distribute_power, share_handheld_power, share_on_board_charge, pulse_power_indicators, draw_handheld_range));
     }
 }

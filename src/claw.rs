@@ -1,7 +1,8 @@
 //! The claw module chomps up the small asteroids that drift into its jaws: it breaks up asteroid-c and asteroid-b
-//! into smaller ones, and asteroid-a into raw materials, see asteroids.rs. Not while they are still immune.
-//! Tethered or docked to a cargo module it takes in metal and ice as well, into the module's storage, once they are
-//! no longer immune, so what it chomps out of an asteroid-a is taken in a moment later.
+//! into smaller ones, and asteroid-a into raw materials, see asteroids.rs. Immunity doesn't keep anything from it, so
+//! what it breaks up is chomped again as soon as it touches the jaws.
+//! Tethered or docked to a cargo module it takes in metal and ice as well, into the module's storage, so what it
+//! chomps out of an asteroid-a is taken in right away.
 //! It has no inside to enter, so it has no battery of its own, and only chomps while something powers it.
 
 use bevy::prelude::*;
@@ -9,7 +10,7 @@ use box2d_rs::b2_fixture::FixturePtr;
 
 use crate::{
     effects::{Gain, Twinkle},
-    asteroids::{AsteroidKind, Immune, break_asteroid},
+    asteroids::{AsteroidKind, break_asteroid},
     physics::{self, CargoModule, InWorld, PhysicsWorlds, RawMaterial, UserData, to_vec2},
     power::{Powered, UsesPower},
     storage::RawStorage,
@@ -41,8 +42,9 @@ fn chomp(
     time: Res<Time>,
     mut claws: Query<(Entity, &InWorld, &mut ClawModule, &mut Sprite, Has<Powered>)>,
     mut holds: Query<&mut RawStorage, With<CargoModule>>,
-    small_asteroids: Query<&AsteroidKind, Without<Immune>>,
-    raw_materials: Query<&RawMaterial, Without<Immune>>,
+    // Immune or not, see the top of the file
+    small_asteroids: Query<&AsteroidKind>,
+    raw_materials: Query<&RawMaterial>,
 ) {
     for (claw, in_world, mut module, mut sprite, powered) in &mut claws {
         // The cargo module the claw is tethered to, if it is
