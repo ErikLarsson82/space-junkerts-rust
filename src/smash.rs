@@ -20,7 +20,7 @@ use crate::{
 const BOULDER_SCALE: f32 = 4.;
 // How heavy a boulder is, in astronauts
 const BOULDER_MASS: f32 = 4.;
-// Where the boulder is at the start, and where B drops a new one, from the player spawn point, in meters
+// Where B drops a new boulder, from the player spawn point, in meters
 const START_BOULDER_OFFSET: Vec2 = Vec2::new(4.5, -1.5);
 // A shattered boulder leaves an asteroid-a at each of these, from its middle, in meters
 const PIECE_OFFSETS: [Vec2; 4] = [Vec2::new(-0.3, -0.3), Vec2::new(0.3, -0.3), Vec2::new(-0.3, 0.3), Vec2::new(0.3, 0.3)];
@@ -85,17 +85,7 @@ fn spawn_boulder(commands: &mut Commands, asset_server: &AssetServer, worlds: &m
     }
 }
 
-/// After Startup, so deep space has its player spawn point
-fn spawn_start_boulder(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    mut worlds: NonSendMut<PhysicsWorlds>,
-    astronaut: Res<AstronautMass>,
-) {
-    spawn_boulder(&mut commands, &asset_server, &mut worlds, &astronaut);
-}
-
-/// B drops a new boulder where the first one was
+/// B drops a new boulder
 fn drop_boulder(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -177,7 +167,6 @@ impl Plugin for SmashPlugin {
     fn build(&self, app: &mut App) {
         let sandbox = || resource_equals(Sandbox(true));
         app.insert_resource(AstronautMass(prefab_mass(ASTRONAUT_PATH)))
-            .add_systems(PostStartup, spawn_start_boulder.run_if(sandbox()))
             // Right after the step, while its hits are there
             .add_systems(FixedUpdate, judge_hits.after(physics::step_physics))
             .add_systems(Update, (

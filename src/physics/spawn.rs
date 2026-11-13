@@ -12,6 +12,7 @@ use crate::{
     ship_modules::{ExtensionPorts, Prebuilt, ShipModuleType, Side},
     claw::{CLAW_MODULE_PATH, ClawModule},
     interact::{self, Action},
+    junk::{JUNK_A_PATH, Junk},
     lights, material_bars,
     module_hud::ModuleHud,
     player::ASTRONAUT_PATH,
@@ -286,6 +287,8 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
                 let marker = (CargoModule, Handcrank, ModuleHud);
                 spawn_prefab_without_ports(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, left_out, marker)
             }
+            // Static in the RUBE file, so it stays where it is
+            "spawn_junk_a" => spawn_prefab(commands, asset_server, worlds, id, JUNK_A_PATH, position, angle, Junk::default()),
             "spawn_drill_station" => {
                 // In front of the asteroid it is on
                 let in_front = Transform::from_xyz(0., 0., 1.1);

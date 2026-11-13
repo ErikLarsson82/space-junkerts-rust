@@ -1,15 +1,20 @@
 //! The drill station, which drills the asteroid it is on while it is switched on and has power. It breaks off a small
 //! asteroid every DRILL_SECONDS_PER_CHUNK, just like an astronaut's drill, out of each of its asteroid chutes and
 //! away from the middle of the station, and plays its drilling animation over its drill. Mostly asteroid-b, see
-//! STATION_ODDS.
-//! Not here: it is switched on and off in its terminal, see terminal.rs.
+//! STATION_ODDS. While it drills it drains the battery it runs on, as much as the drill module of a ship does.
+//! It starts out broken, and has to be repaired with REPAIR_METAL before it can be switched on.
+//! Not here: it is repaired and switched on and off in its terminal, see terminal.rs.
 
 use bevy::prelude::*;
 
 use crate::{
+    FreePower,
     asteroids::{STATION_ODDS, roll_kind, spawn_asteroid},
+    interact::BatteryCharge,
     physics::{self, DRILL_STATION_PATH, InWorld, PhysicsWorlds, asteroid_chutes, to_b2, to_vec2},
-    power::Powered,
+    player::Player,
+    power::{Powered, RunsOn, drain_for_use},
+    ship_drill::DRAIN_PER_SECOND,
     tools::DRILL_SECONDS_PER_CHUNK,
 };
 
@@ -24,14 +29,21 @@ const ANIMATION_OFFSET: Vec2 = Vec2::new(0., -36.);
 // How fast a new asteroid leaves its chute, away from the middle of the station, in m/s
 const CHUTE_SPEED: f32 = 0.5;
 
-/// A drill station, which drills while it is `on` and Powered
+/// How much metal it takes to repair a drill station, taken from what the astronaut carries
+pub(crate) const REPAIR_METAL: u32 = 5;
+
+/// A drill station, which drills while it is `on` and Powered. It starts out broken, and can only be switched on
+/// once it is `repaired`, at its terminal.
 #[derive(Component, Default)]
 pub(crate) struct DrillStation {
+    pub(crate) repaired: bool,
     pub(crate) on: bool,
     /// How long it has drilled since it last broke off an asteroid
     seconds: f32,
     /// The drilling animation, a child of the station, while it drills
     animation: Option<Entity>,
+    /// Charge it has used that is less than a whole unit yet
+    drain_due: f32,
 }
 
 impl DrillStation {
@@ -65,18 +77,22 @@ fn load_drill_station_assets(
     });
 }
 
-/// Breaks off asteroids out of the chutes of the stations that drill, and starts and stops their animation.
-/// Before the sync, so a new asteroid is drawn where its body is from its first frame.
+/// Breaks off asteroids out of the chutes of the stations that drill, drains the battery each runs on, and starts and
+/// stops their animation. Before the sync, so a new asteroid is drawn where its body is from its first frame.
+#[allow(clippy::too_many_arguments)]
 fn drill_with_stations(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     time: Res<Time>,
     assets: Res<DrillStationAssets>,
+    free: Res<FreePower>,
     mut worlds: NonSendMut<PhysicsWorlds>,
-    mut stations: Query<(Entity, &InWorld, &mut DrillStation, Has<Powered>)>,
+    mut stations: Query<(Entity, &InWorld, &mut DrillStation, Has<Powered>, Option<&RunsOn>)>,
+    mut batteries: Query<&mut BatteryCharge>,
+    mut players: Query<&mut Player>,
 ) {
-    for (entity, in_world, mut station, powered) in &mut stations {
-        let drilling = station.on && powered;
+    for (entity, in_world, mut station, powered, runs_on) in &mut stations {
+        let drilling = station.repaired && station.on && powered;
         match (drilling, station.animation) {
             (true, None) => {
                 let animation = commands.spawn((
@@ -99,6 +115,8 @@ fn drill_with_stations(
             continue;
         }
 
+        let station = &mut *station;
+        drain_for_use(runs_on, DRAIN_PER_SECOND, time.delta_secs(), &mut station.drain_due, free.0, &mut batteries, &mut players);
         station.seconds += time.delta_secs();
         if station.seconds < DRILL_SECONDS_PER_CHUNK {
             continue;

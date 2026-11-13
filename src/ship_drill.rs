@@ -2,7 +2,8 @@
 //! ship and has power, and drains the battery the ship runs on for as long as it is on, see DRAIN_PER_SECOND.
 //! Like the handheld drill it breaks a small asteroid off the big asteroid every DRILL_SECONDS_PER_CHUNK, mostly
 //! asteroid-c, see SHIP_DRILL_ODDS, pulverizes small asteroids, and wears away ice and metal, once they are no longer
-//! immune. Nothing is left of what it pulverizes or wears away. It sprays particles at its tip while it runs.
+//! immune. Nothing is left of what it pulverizes or wears away. It tears through junk far faster than the handheld
+//! drill, see junk.rs. It sprays particles at its tip while it runs.
 //! Not here: it is switched on and off in a terminal, see terminal.rs, and the drill tip is marked in its RUBE file,
 //! see drill_tips.
 
@@ -12,18 +13,19 @@ use crate::{
     FreePower,
     asteroids::{AsteroidKind, Immune, SHIP_DRILL_ODDS, pulverize, roll_kind, spawn_asteroid, wear_away, wears_away},
     interact::BatteryCharge,
+    junk::{Junk, SHIP_DRILL_SPEED, destroy_junk},
     particles::{Burst, DRILL_BITE, DRILL_GLANCE},
     physics::{self, Asteroid, InWorld, PhysicsWorlds, RawMaterial, drill_tips, to_b2, to_vec2},
     player::Player,
-    power::{Powered, RunsOn, Source},
+    power::{Powered, RunsOn, drain_for_use},
     ship_modules::{DRILL_MODULE_PATH, DrillModule},
     tools::DRILL_SECONDS_PER_CHUNK,
 };
 
 // The drill works on the first thing this far past its tip, away from the middle of the module, in meters
 const DRILL_REACH: f32 = 0.2;
-// How much charge a running drill takes from the battery the ship runs on, per second
-const DRAIN_PER_SECOND: f32 = 1.;
+/// How much charge a running drill takes from the battery the ship runs on, per second. A drill station takes as much.
+pub(crate) const DRAIN_PER_SECOND: f32 = 1.;
 // After it hits a small asteroid, or ice or metal, it hits again this much later, in seconds, like the handheld drill
 const HIT_COOLDOWN: f32 = 0.5;
 // How fast a new asteroid drifts off to the side of the drill, in m/s, on top of the speed of what it came off
@@ -47,6 +49,8 @@ enum Work {
     BreakOff(AsteroidKind, Vec2, Vec2),
     Pulverize(Entity),
     WearAway(Entity, RawMaterial),
+    /// Junk it has drilled through
+    Wreck(Entity),
 }
 
 /// Drills with every drill module that is on and has power, and drains its battery. Before the sync, so a new
@@ -63,6 +67,7 @@ fn drill_with_modules(
     asteroids: Query<(), With<Asteroid>>,
     small_asteroids: Query<&AsteroidKind>,
     materials: Query<&RawMaterial>,
+    mut junk: Query<&mut Junk>,
     immune: Query<(), With<Immune>>,
     mut batteries: Query<&mut BatteryCharge>,
     mut players: Query<&mut Player>,
@@ -74,24 +79,7 @@ fn drill_with_modules(
         }
         let id = in_world.0;
 
-        module.drain_due += DRAIN_PER_SECOND * delta;
-        let whole = module.drain_due as u32;
-        module.drain_due -= whole as f32;
-        if whole > 0 && !free.0 {
-            match runs_on.map(|runs_on| runs_on.0) {
-                Some(Source::OnBoard(battery)) => {
-                    if let Ok(mut charge) = batteries.get_mut(battery) {
-                        charge.0 = charge.0.saturating_sub(whole);
-                    }
-                }
-                Some(Source::Handheld(player)) => {
-                    if let Ok(mut player) = players.get_mut(player) {
-                        player.power = player.power.saturating_sub(whole as u16);
-                    }
-                }
-                None => {}
-            }
-        }
+        drain_for_use(runs_on, DRAIN_PER_SECOND, delta, &mut module.drain_due, free.0, &mut batteries, &mut players);
         module.cooldown = (module.cooldown - delta).max(0.);
 
         let mut work = Vec::new();
@@ -122,7 +110,8 @@ fn drill_with_modules(
                     !immune.contains(*entity)
                         && (asteroids.contains(*entity)
                             || small_asteroids.contains(*entity)
-                            || materials.get(*entity).is_ok_and(|material| wears_away(*material)))
+                            || materials.get(*entity).is_ok_and(|material| wears_away(*material))
+                            || junk.contains(*entity))
                 });
                 let style = if workable.is_some() { DRILL_BITE } else { DRILL_GLANCE };
                 commands.trigger(Burst { world: id, position: point, velocity, direction: -out, style });
@@ -130,7 +119,12 @@ fn drill_with_modules(
                     continue;
                 };
 
-                if asteroids.contains(entity) {
+                if let Ok(mut junk) = junk.get_mut(entity) {
+                    // Worn down for as long as the drill is on it, no cooldown
+                    if junk.drill(delta * SHIP_DRILL_SPEED) {
+                        work.push(Work::Wreck(entity));
+                    }
+                } else if asteroids.contains(entity) {
                     on_big_asteroid = true;
                     if module.seconds + delta >= DRILL_SECONDS_PER_CHUNK {
                         // Off to one side of the drill, clear of it, as an asteroid-c is wider than the drill
@@ -168,6 +162,7 @@ fn drill_with_modules(
                     module.cooldown = HIT_COOLDOWN;
                     wear_away(&mut commands, &mut worlds, id, entity, material);
                 }
+                Work::Wreck(entity) => destroy_junk(&mut commands, &asset_server, &mut worlds, id, entity),
             }
         }
     }

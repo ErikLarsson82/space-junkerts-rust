@@ -30,7 +30,7 @@ use crate::{
     claw::ClawModule,
     crafting::{Recipe, Upgrade, Upgrades, can_afford, pay},
     derelict::Derelict,
-    drill_station::DrillStation,
+    drill_station::{DrillStation, REPAIR_METAL},
     effects::Gain,
     generator::{Generator, GeneratorPhase},
     enemy::DistressCall,
@@ -163,6 +163,8 @@ enum Task {
     Upgrade(Upgrade),
     /// Lures an enemy ship in, see enemy.rs
     DistressCall,
+    /// Repairs the broken drill station the terminal is in with metal the player carries, see drill_station.rs
+    RepairDrillStation,
     /// Switches the drill station the terminal is in on or off, see drill_station.rs
     ToggleDrillStation,
     /// Switches the drill module of the ship on or off, see ship_drill.rs
@@ -212,8 +214,8 @@ impl Views {
 /// The kind of ship module a terminal is in, which decides what its root menu has
 #[derive(Clone, Copy)]
 enum ModuleKind {
-    /// Only switches the drill station on and off. It is on when true.
-    DrillStation(bool),
+    /// Only repairs the drill station while it is broken, and then switches it on and off
+    DrillStation { repaired: bool, on: bool },
     /// Only pilots the ship
     ShipAlpha,
     /// Everything else, as in a cargo module, or a terminal in no module. With whether its generator is running, when
@@ -249,7 +251,7 @@ impl Machines<'_, '_> {
             return ModuleKind::Other(None);
         };
         match self.drill_stations.get(module) {
-            Ok(station) => ModuleKind::DrillStation(station.on),
+            Ok(station) => ModuleKind::DrillStation { repaired: station.repaired, on: station.on },
             Err(_) if self.ship_alphas.contains(module) => ModuleKind::ShipAlpha,
             Err(_) => ModuleKind::Other(self.generators.get(module).ok().map(|generator| generator.running)),
         }
@@ -342,7 +344,11 @@ impl Menu {
                 })
                 .collect(),
             Menu::Root => match module {
-                ModuleKind::DrillStation(on) => {
+                // What it needs is shown under the menu, see repair_status
+                ModuleKind::DrillStation { repaired: false, .. } => {
+                    vec![("Repair drill station".to_owned(), Command::Do(Task::RepairDrillStation))]
+                }
+                ModuleKind::DrillStation { repaired: true, on } => {
                     let toggle = if on { "Turn drill station off" } else { "Turn drill station on" };
                     vec![(toggle.to_owned(), Command::Do(Task::ToggleDrillStation))]
                 }
@@ -365,16 +371,11 @@ impl Menu {
                 }
                 entries
             }
-            // A ship needs a cockpit to be piloted, see pilot.rs
+            // A ship needs a cockpit to be piloted, see pilot.rs, so without one there is no "Pilot ship" at all
             // And the drill of the ship, when it has one
             Menu::OperationPanels => {
                 let mut entries: Vec<_> = entries()
-                    .map(|(name, command)| match command {
-                        Command::Open(Menu::Pilot) if !spacecraft.has(SpacecraftPart::Cockpit) => {
-                            (format!("{name} (needs cockpit)"), Command::Disabled)
-                        }
-                        _ => (name, command),
-                    })
+                    .filter(|(_, command)| !matches!(command, Command::Open(Menu::Pilot)) || spacecraft.has(SpacecraftPart::Cockpit))
                     .collect();
                 if let Some(on) = drill {
                     let name = if on { "Drill: on" } else { "Drill: off" };
@@ -631,6 +632,12 @@ impl TerminalScreen {
         self.module.filter(|_| self.open && self.menu == Menu::Pilot)
     }
 
+    /// The screen is hidden, so the minimap under it shows the ship being piloted, see camera.rs. Without power it
+    /// says "Power off" instead.
+    fn shows_ship(&self, powered: &Query<(), With<Powered>>) -> bool {
+        self.piloted().is_some() && !self.shows_power_off(powered)
+    }
+
     /// The sticks turn the handcrank, see handcrank_batteries
     pub(crate) fn cranking(&self) -> bool {
         self.open && self.menu == Menu::Handcrank
@@ -706,6 +713,7 @@ fn icon(command: Command) -> &'static str {
             Task::View(_) => "📷",
             Task::Upgrade(_) => "🔼",
             Task::DistressCall => "📡",
+            Task::RepairDrillStation => "🔧",
             Task::ToggleDrillStation | Task::ToggleShipDrill => "🔩",
             Task::RunGenerator(_) => "⚡",
             Task::StartShipModule(..) => "🔨",
@@ -723,19 +731,23 @@ pub(crate) fn highlighted(line: Line<'_>) -> Line<'_> {
     line.fg(HIGHLIGHT_TEXT).bg(HIGHLIGHT_BACKGROUND).bold()
 }
 
-/// Spawns a player's screen the first time it opens a terminal, then shows and hides it.
+/// Spawns a player's screen the first time it opens a terminal, then shows and hides it. It is hidden while
+/// piloting, so the minimap under it shows the ship.
 /// It is never despawned: bevy_tui_texture drops a font's glyphs from the GPU when its last terminal
 /// goes, but keeps believing they are there, so a new terminal with the same font draws without them.
 fn show_terminals(
     mut commands: Commands,
-    mut players: Query<(&TerminalScreen, &mut PlayerParts), Changed<TerminalScreen>>,
+    // Every frame, not only when the screen changes, as the ship can lose its power while it is piloted
+    mut players: Query<(&TerminalScreen, &mut PlayerParts)>,
     fonts: Res<TerminalFonts>,
     mut terminal_uis: Query<&mut Visibility, With<TerminalUi>>,
     cameras: Query<&Camera>,
+    powered: Query<(), With<Powered>>,
 ) {
     for (screen, mut parts) in &mut players {
         if let Some(mut visibility) = parts.terminal.and_then(|terminal| terminal_uis.get_mut(terminal).ok()) {
-            visibility.set_if_neq(if screen.open { Visibility::Inherited } else { Visibility::Hidden });
+            let shown = screen.open && !screen.shows_ship(&powered);
+            visibility.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
             continue;
         }
         if !screen.open {
@@ -835,6 +847,21 @@ fn choose_in_terminals(
             }
             continue;
         }
+        // Paid with what the player carries, free in free mode
+        if let Task::RepairDrillStation = task {
+            if let Some(mut station) = screen.module.and_then(|module| machines.drill_stations.get_mut(module).ok()) {
+                screen.message = Some(if free.0 || carried.count(RawMaterial::Metal) >= REPAIR_METAL {
+                    if !free.0 {
+                        carried.take(RawMaterial::Metal, REPAIR_METAL);
+                    }
+                    station.repaired = true;
+                    "Drill station repaired.".into()
+                } else {
+                    format!("You need {REPAIR_METAL} metal to repair it.")
+                });
+            }
+            continue;
+        }
         if let Task::ToggleDrillStation = task {
             if let Some(mut station) = screen.module.and_then(|module| machines.drill_stations.get_mut(module).ok()) {
                 station.on = !station.on;
@@ -928,6 +955,7 @@ fn choose_in_terminals(
             }
             Task::View(_)
             | Task::DistressCall
+            | Task::RepairDrillStation
             | Task::ToggleDrillStation
             | Task::ToggleShipDrill
             | Task::RunGenerator(_)
@@ -1099,7 +1127,7 @@ fn charge_batteries(
 }
 
 fn draw_terminals(
-    players: Query<(&TerminalScreen, &Player, &RawStorage, &PlayerParts, &Upgrades, &ControllerInput, &InWorld)>,
+    players: Query<(&TerminalScreen, &Player, &RawStorage, &PlayerParts, &Upgrades, &InWorld)>,
     mut terminals: Query<&mut Tui, With<TerminalUi>>,
     batteries: Query<&BatteryCharge>,
     on_board: Query<(&InWorld, &BatteryCharge)>,
@@ -1127,11 +1155,11 @@ fn draw_terminals(
             .collect();
         (!stored.is_empty()).then(|| RawStorage::pooled(stored))
     };
-    for (screen, player, carried, parts, upgrades, controller_input, in_world) in &players {
+    for (screen, player, carried, parts, upgrades, in_world) in &players {
         let Some(tui) = parts.terminal.and_then(|terminal| terminals.get_mut(terminal).ok()) else {
             continue;
         };
-        if !screen.open {
+        if !screen.open || screen.shows_ship(&powered) {
             continue;
         }
         if screen.shows_power_off(&powered) {
@@ -1141,7 +1169,8 @@ fn draw_terminals(
         match screen.menu {
             Menu::AstronautInventory => draw_inventory(tui, "Astronaut inventory", Some(carried)),
             Menu::ModuleInventory => draw_inventory(tui, "Ship module inventory", ship_stored(screen).as_ref()),
-            Menu::Pilot => draw_pilot(tui, screen.module.is_some(), controller_input.ship_thrust > 0.),
+            // Hidden while piloting, see shows_ship
+            Menu::Pilot => {}
             Menu::Handcrank => {
                 let charge = on_board.iter().find(|(battery_world, _)| battery_world.0 == in_world.0);
                 draw_handcrank(tui, &screen.crank, charge.map(|(_, charge)| charge.0));
@@ -1166,6 +1195,9 @@ fn draw_terminals(
                     _ => {}
                 }
                 let details = match screen.menu {
+                    Menu::Root if matches!(module, ModuleKind::DrillStation { repaired: false, .. }) => {
+                        Some(repair_status(carried, free.0))
+                    }
                     Menu::SpaceTravel => Some(requirements(&spacecraft, fuel)),
                     Menu::BuildShipModule => Some(ship_module_status(&ship_ports)),
                     Menu::Docking => ports.map(|ports| docking_status(ports.sensor)),
@@ -1205,30 +1237,6 @@ fn draw_inventory(mut tui: Mut<Tui>, title: &str, storage: Option<&RawStorage>) 
                 .label(format!("{count} / {capacity}"));
             frame.render_widget(gauge, *row);
         }
-    });
-}
-
-/// How to fly the ship. `thrusting` is true while the right stick is up, which fires the thrusters the ship doesn't
-/// have yet.
-fn draw_pilot(mut tui: Mut<Tui>, has_module: bool, thrusting: bool) {
-    tui.draw(|frame| {
-        let block = Block::bordered().title("Pilot ship");
-        let inside = block.inner(frame.area());
-        frame.render_widget(block, frame.area());
-        if !has_module {
-            frame.render_widget(Paragraph::new("No ship module connected."), inside);
-            return;
-        }
-        let thrusters = if thrusting { Line::from("Thrusters: none fitted").red() } else { Line::from("Thrusters: none fitted") };
-        let lines = vec![
-            Line::from("Left stick       move"),
-            Line::from("Right stick < >  turn"),
-            Line::from("Right stick ^    fire thrusters"),
-            Line::from("B                stop piloting"),
-            Line::from(""),
-            thrusters,
-        ];
-        frame.render_widget(Paragraph::new(lines), inside);
     });
 }
 
@@ -1483,6 +1491,19 @@ fn requirements(spacecraft: &Spacecraft, fuel: Fuel) -> Paragraph<'static> {
     let ice = format!("{}/{}", fuel.ice, fuel.needed);
     lines.push(line(format!("{:<20}{:>6}", "Ice for fuel", ice), fuel.is_enough()));
     Paragraph::new(lines).block(Block::bordered().title("Requirements"))
+}
+
+/// That the drill station is broken, and the metal it takes to repair it, out of what the player carries
+fn repair_status(carried: &RawStorage, free: bool) -> Paragraph<'static> {
+    let have = carried.count(RawMaterial::Metal);
+    let cost = Line::from(format!("{:<20}{REPAIR_METAL:>3}  (have {have})", material_name(RawMaterial::Metal)));
+    let lines = vec![
+        Line::from("This is broken."),
+        Line::from(""),
+        if free || have >= REPAIR_METAL { cost } else { cost.red() },
+    ];
+    let title = if free { "Repair needs, free in free mode" } else { "Repair needs" };
+    Paragraph::new(lines).block(Block::bordered().title(title))
 }
 
 fn needs(title: &str, cost: &[(RawMaterial, u32)], stored: Option<&RawStorage>) -> Paragraph<'static> {

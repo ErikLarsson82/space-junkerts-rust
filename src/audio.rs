@@ -6,10 +6,10 @@
 //! or shoots, when an astronaut fires the auto rifle, and when a bullet hits an enemy ship. Every running drill, an
 //! astronaut's or a drill station's, plays a loop. A generator boots when it gets going and shuts down when it
 //! stops or stalls. A lost signal plays when a battery indicator blinks empty, and a reboot when the power comes back
-//! to a module. A shockwave goes off when a drill destroys something.
+//! to a module. A shockwave goes off when a drill destroys something, with a crash too when it is junk.
 //! Everything here listens to what other systems have done: MainView, InWorld, TerminalScreen, the hit log,
 //! Stunned, PickedUp, Hostile, BurstFired, RifleFired, BulletHit, DrillProgress, DrillStation, Generator,
-//! BatteryBlinked, PowerRestored and DrillDestroyed.
+//! BatteryBlinked, PowerRestored, DrillDestroyed and JunkDestroyed.
 
 use std::collections::{HashMap, HashSet};
 
@@ -25,6 +25,7 @@ use crate::{
     enemy::{BurstFired, EnemyShip, Hostile},
     generator::Generator,
     inventory::PickedUp,
+    junk::JunkDestroyed,
     lights::PowerRestored,
     physics::{self, InWorld, PhysicsWorlds, WorldId, prefab_mass},
     player::{ASTRONAUT_PATH, Equipment, Player},
@@ -415,6 +416,22 @@ fn play_drill_destroyed(
     }
 }
 
+/// A crash and a shockwave when a drill destroys junk, once a frame however many pieces it was
+fn play_junk_destroyed(
+    _: On<JunkDestroyed>,
+    mut commands: Commands,
+    sounds: Res<Sounds>,
+    time: Res<Time>,
+    mut played_at: Local<Option<f32>>,
+) {
+    let now = time.elapsed_secs();
+    if *played_at != Some(now) {
+        *played_at = Some(now);
+        play(&mut commands, &sounds.impact, 1.);
+        play(&mut commands, &sounds.shockwave, 1.);
+    }
+}
+
 fn play_hostile(_: On<Add, Hostile>, mut commands: Commands, sounds: Res<Sounds>) {
     play(&mut commands, &sounds.hostile, 1.);
 }
@@ -466,6 +483,7 @@ impl Plugin for AudioPlugin {
             .add_observer(play_hostile)
             .add_observer(play_gain)
             .add_observer(play_drill_destroyed)
+            .add_observer(play_junk_destroyed)
             // Right after the step, while its hits are there
             .add_systems(FixedUpdate, play_impacts.after(physics::step_physics))
             .add_systems(Update, (fade_music, fade_ambience, play_airlock, play_typing, play_pick_up, play_bursts, play_rifle, play_enemy_hits, play_victory, play_drills, play_generators, play_battery_empty, play_power_restored));

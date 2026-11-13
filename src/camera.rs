@@ -6,6 +6,7 @@ use crate::{
     interact::Interactable,
     physics::{self, InWorld, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds, WorldId, meters_to_world},
     player::PlayerParts,
+    terminal::TerminalScreen,
 };
 
 const ZOOM_SPEED: f32 = 1.4;
@@ -141,17 +142,22 @@ fn zoom_minimaps(
     }
 }
 
-/// Each minimap shows its player, in the world the player is in
+/// Each minimap shows its player, in the world the player is in. While the player pilots a ship it shows the ship
+/// instead, in deep space, as the terminal screen over the minimap is hidden then, see terminal.rs.
 fn minimap_follow_player(
-    players: Query<(&Transform, &InWorld, &PlayerParts), Without<MiniCam>>,
+    players: Query<(&Transform, &InWorld, &PlayerParts, &TerminalScreen), Without<MiniCam>>,
+    ships: Query<(&Transform, &InWorld), Without<MiniCam>>,
     mut minimaps: Query<(&mut Transform, &mut RenderLayers), With<MiniCam>>,
 ) {
-    for (player, in_world, parts) in &players {
+    for (player, in_world, parts, screen) in &players {
         let Ok((mut minimap, mut layers)) = minimaps.get_mut(parts.minimap) else {
             continue;
         };
-        minimap.translation.x = player.translation.x;
-        minimap.translation.y = player.translation.y;
+        let (followed, in_world) = screen.piloted()
+            .and_then(|ship| ships.get(ship).ok())
+            .unwrap_or((player, in_world));
+        minimap.translation.x = followed.translation.x;
+        minimap.translation.y = followed.translation.y;
         layers.set_if_neq(in_world.0.render_layers());
         // Rotating the camera with the player cancels the player's rotation on the minimap
         //minimap.rotation = player.rotation * Quat::from_rotation_z(MINIMAP_FACING_OFFSET); // TODO: decide

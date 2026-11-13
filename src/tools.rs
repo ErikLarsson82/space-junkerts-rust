@@ -16,6 +16,7 @@ use crate::{
     claw::CLAW_YIELD,
     crafting::{Upgrade, Upgrades},
     effects::{Gain, Smoke, Twinkle},
+    junk::{Junk, destroy_junk},
     particles::{Burst, DEBRIS, DRILL_BITE, DRILL_GLANCE},
     player::{Equipment, Player},
     storage::RawStorage,
@@ -352,7 +353,8 @@ fn claw_level_for(kind: AsteroidKind) -> Option<u8> {
 
 /// Runs before each step, so the push of the drill is applied once per step.
 /// Drilling the big asteroid breaks off an asteroid-a every now and then, drilling a small asteroid pulverizes it,
-/// drilling ice or metal wears it away, and drilling a weld breaks it. Drilling an astronaut stuns it. Small asteroids,
+/// drilling ice or metal wears it away, drilling junk slowly destroys it, see junk.rs, and drilling a weld breaks it.
+/// Drilling an astronaut stuns it. Small asteroids,
 /// ice and metal that are still immune only get sparks, see asteroids.rs.
 #[allow(clippy::too_many_arguments)]
 fn drill(
@@ -364,6 +366,7 @@ fn drill(
     asteroids: Query<(), With<Asteroid>>,
     mut small_asteroids: Query<&mut DrillHits, With<AsteroidKind>>,
     materials: Query<&RawMaterial>,
+    mut junk: Query<&mut Junk>,
     immune: Query<(), With<Immune>>,
     astronauts: Query<(), With<Player>>,
     mut stuns: MessageWriter<Stun>,
@@ -396,6 +399,8 @@ fn drill(
     let mut pulverized: Vec<(WorldId, Entity)> = Vec::new();
     // The world, entity and material of the ice and metal worn away
     let mut worn: Vec<(WorldId, Entity, RawMaterial)> = Vec::new();
+    // The world and entity of each piece of junk that was drilled through
+    let mut wrecked: Vec<(WorldId, Entity)> = Vec::new();
 
     for (entity, player, in_world, mut progress, upgrades) in &mut players {
         // How much of the usual time it takes the drill to do its work
@@ -408,7 +413,7 @@ fn drill(
         let target_entity = drilled.as_ref().and_then(|(target, ..)| {
             let entity = target.borrow().get_user_data()?.entity?;
             let wearable = materials.get(entity).is_ok_and(|material| wears_away(*material));
-            (asteroids.contains(entity) || small_asteroids.contains(entity) || wearable).then_some(entity)
+            (asteroids.contains(entity) || small_asteroids.contains(entity) || wearable || junk.contains(entity)).then_some(entity)
         });
         // A spray back at the driller, a big one when the drill does something to what it is on
         if let Some((target, point, direction)) = &drilled {
@@ -430,6 +435,13 @@ fn drill(
         };
 
         if immune.contains(target_entity) {
+            continue;
+        }
+        // Worn down for as long as the drill is on it, by every drill on it
+        if let Ok(mut junk) = junk.get_mut(target_entity) {
+            if junk.drill(time.delta_secs() / drill_time) {
+                wrecked.push((in_world.0, target_entity));
+            }
             continue;
         }
         if let Ok(mut hits) = small_asteroids.get_mut(target_entity) {
@@ -471,6 +483,9 @@ fn drill(
     }
     for (id, entity, material) in worn {
         wear_away(&mut commands, &mut worlds, id, entity, material);
+    }
+    for (id, entity) in wrecked {
+        destroy_junk(&mut commands, &asset_server, &mut worlds, id, entity);
     }
 }
 

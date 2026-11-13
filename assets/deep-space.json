@@ -6,6 +6,644 @@
 	[
 		
 		{
+			"angle" : -3.926573276519775,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 21.36364746093750,
+				"y" : -14.17479515075684
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : -3.926573276519775,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 22.23529052734375,
+				"y" : -13.46915435791016
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : -3.926573276519775,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 19.83448028564453,
+				"y" : -15.28142833709717
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : -3.926573276519775,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 20.70612335205078,
+				"y" : -14.57578754425049
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : -2.689119100570679,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 19.88979721069336,
+				"y" : -16.17769622802734
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : -2.689119100570679,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 20.27139091491699,
+				"y" : -17.23224639892578
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : -2.689119100570679,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 20.96698951721191,
+				"y" : -17.21212577819824
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : -2.689119100570679,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 20.58539581298828,
+				"y" : -16.15757560729980
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : -1.482290148735046,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 21.98208236694336,
+				"y" : -16.23725128173828
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : -1.482290148735046,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 23.25374794006348,
+				"y" : -17.00741958618164
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : -1.482290148735046,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 20.90671920776367,
+				"y" : -15.30537796020508
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : -1.482290148735046,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 22.31653976440430,
+				"y" : -17.17715644836426
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : -1.482290148735046,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 21.93153953552246,
+				"y" : -14.69213104248047
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : -1.482290148735046,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 23.05284881591797,
+				"y" : -14.71094036102295
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : -1.482290148735046,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : true,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_cargo_module",
+			"position" : 
+			{
+				"x" : 22.85901641845703,
+				"y" : -15.77852249145508
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 18.61975669860840,
+				"y" : -2.809653282165527
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 20.52259254455566,
+				"y" : -0.6222553253173828
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 20.60882377624512,
+				"y" : -1.570797920227051
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 19.64303398132324,
+				"y" : -1.820868492126465
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 18.09949493408203,
+				"y" : -1.734638214111328
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 18.21734428405762,
+				"y" : -0.6193819046020508
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : true,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_cargo_module",
+			"position" : 
+			{
+				"x" : 19.26361465454102,
+				"y" : -0.9068183898925781
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 15.29123497009277,
+				"y" : -11.48738384246826
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 15.20500373840332,
+				"y" : -10.53884124755859
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 14.32544517517090,
+				"y" : -11.73745441436768
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 13.30216789245605,
+				"y" : -12.72623920440674
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 12.78190612792969,
+				"y" : -11.65122413635254
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : false,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_junk_a",
+			"position" : 
+			{
+				"x" : 12.89975547790527,
+				"y" : -10.53596782684326
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"customProperties" : 
+			[
+				
+				{
+					"bool" : true,
+					"name" : "derelict"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "spawn_cargo_module",
+			"position" : 
+			{
+				"x" : 13.94602680206299,
+				"y" : -10.82340431213379
+			},
+			"type" : 0
+		},
+		
+		{
 			"angle" : 0,
 			"angularVelocity" : 0,
 			"awake" : true,
@@ -73,20 +711,6 @@
 			{
 				"x" : 13.39339733123779,
 				"y" : -7.290754318237305
-			},
-			"type" : 0
-		},
-		
-		{
-			"angle" : 0,
-			"angularVelocity" : 0,
-			"awake" : true,
-			"linearVelocity" : 0,
-			"name" : "spawn_ship_alpha",
-			"position" : 
-			{
-				"x" : 17.32987403869629,
-				"y" : -12.18128967285156
 			},
 			"type" : 0
 		},

@@ -46,6 +46,39 @@ pub(crate) struct Powered;
 #[derive(Component)]
 pub(crate) struct RunsOn(pub(crate) Source);
 
+/// Takes `per_second` charge for `seconds` from the battery a module `runs_on`, for what it is used for, as a ship's
+/// drill or a drill station drilling. Only whole units are taken, and what is less than a unit yet is kept in `due`.
+/// Nothing is taken in free mode.
+pub(crate) fn drain_for_use(
+    runs_on: Option<&RunsOn>,
+    per_second: f32,
+    seconds: f32,
+    due: &mut f32,
+    free: bool,
+    batteries: &mut Query<&mut BatteryCharge>,
+    players: &mut Query<&mut Player>,
+) {
+    *due += per_second * seconds;
+    let whole = *due as u32;
+    *due -= whole as f32;
+    if whole == 0 || free {
+        return;
+    }
+    match runs_on.map(|runs_on| runs_on.0) {
+        Some(Source::OnBoard(battery)) => {
+            if let Ok(mut charge) = batteries.get_mut(battery) {
+                charge.0 = charge.0.saturating_sub(whole);
+            }
+        }
+        Some(Source::Handheld(player)) => {
+            if let Ok(mut player) = players.get_mut(player) {
+                player.power = player.power.saturating_sub(whole as u16);
+            }
+        }
+        None => {}
+    }
+}
+
 /// A light on a module that pulses while the module is Powered. A child of the module.
 /// Authored in RUBE as a circle sensor fixture with the custom property power_indicator.
 #[derive(Component)]
