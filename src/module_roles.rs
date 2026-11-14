@@ -10,12 +10,19 @@
 //! spawn_cargo_module_easy and spawn_cargo_module_difficult, which each get a role picked at random from EASY or
 //! DIFFICULT, never the same role twice, see assign_roles.
 //! A cargo module without a role, as the ones built into the sandbox ships, can do everything, as before.
+//! Of the modules found in the world, only the lifeboat and the workshop are sure to have both their docking ports.
+//! Every role can also be built at the workshop, at a cost, see build_cost. A built one is the players' own, working
+//! and docked, with both its ports.
 
 use bevy::prelude::*;
 
 use crate::{physics::RawMaterial, storage::CARGO_MODULE_CAPACITY};
 
 use RawMaterial::{ElectronicCircuit, Ice, Metal};
+
+/// The chance that a module found in the world is missing its north port, and on its own the same for its south port,
+/// unless it keeps its ports, see ModuleRole::keeps_ports
+pub(crate) const PORT_MISSING_CHANCE: f32 = 0.4;
 
 /// What a working module of each role gives the ship it is part of
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
@@ -31,6 +38,17 @@ pub(crate) enum ModuleRole {
 }
 
 impl ModuleRole {
+    /// Every role, in the order the workshop lists them to build, see build_cost
+    pub(crate) const ALL: [ModuleRole; 7] = [
+        ModuleRole::Lifeboat,
+        ModuleRole::Generator,
+        ModuleRole::Workshop,
+        ModuleRole::Comms,
+        ModuleRole::Silo,
+        ModuleRole::NavCore,
+        ModuleRole::Battery,
+    ];
+
     /// What spawn_cargo_module_easy and spawn_cargo_module_difficult pick from
     pub(crate) const EASY: [ModuleRole; 4] =
         [ModuleRole::Comms, ModuleRole::Generator, ModuleRole::Workshop, ModuleRole::Battery];
@@ -59,6 +77,39 @@ impl ModuleRole {
         }
     }
 
+    /// As in a title or a menu, "Generator module"
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            ModuleRole::Lifeboat => "Lifeboat",
+            ModuleRole::Generator => "Generator module",
+            ModuleRole::Workshop => "Workshop module",
+            ModuleRole::Comms => "Comms module",
+            ModuleRole::Silo => "Silo",
+            ModuleRole::NavCore => "Nav core",
+            ModuleRole::Battery => "Battery module",
+        }
+    }
+
+    /// What its blueprint takes to build it at the workshop, see ship_modules.rs. Far more than repairing one that is
+    /// found, and electronic circuits above all, as they are scarce.
+    pub(crate) fn build_cost(self) -> &'static [(RawMaterial, u32)] {
+        match self {
+            ModuleRole::Lifeboat => &[(Metal, 12), (Ice, 6), (ElectronicCircuit, 2)],
+            ModuleRole::Generator => &[(Metal, 15), (Ice, 6), (ElectronicCircuit, 2)],
+            ModuleRole::Workshop => &[(Metal, 18), (Ice, 6), (ElectronicCircuit, 3)],
+            ModuleRole::Comms => &[(Metal, 16), (Ice, 6), (ElectronicCircuit, 3)],
+            ModuleRole::Silo => &[(Metal, 20), (Ice, 8), (ElectronicCircuit, 3)],
+            ModuleRole::NavCore => &[(Metal, 22), (Ice, 8), (ElectronicCircuit, 4)],
+            ModuleRole::Battery => &[(Metal, 14), (Ice, 4), (ElectronicCircuit, 2)],
+        }
+    }
+
+    /// Whether one found in the world always has both its docking ports. The others may be missing either of them,
+    /// see PORT_MISSING_CHANCE, and have to be tethered by the missing side instead.
+    pub(crate) fn keeps_ports(self) -> bool {
+        matches!(self, ModuleRole::Lifeboat | ModuleRole::Workshop)
+    }
+
     /// Its art, drawn over the middle of the cargo module's hull. The lifeboat has the hull HUD there instead, and the
     /// battery module the battery animation, showing its charge, see module_hud.rs.
     pub(crate) fn art(self) -> Option<&'static str> {
@@ -75,7 +126,8 @@ impl ModuleRole {
     pub(crate) fn capabilities(self) -> Capabilities {
         use Capability::*;
         Capabilities::of(match self {
-            ModuleRole::Lifeboat => &[Docking],
+            // Its handcrank and its battery are on panels of their own
+            ModuleRole::Lifeboat => &[],
             ModuleRole::Generator => &[Generator, Recharge],
             ModuleRole::Workshop => &[Inventory, Craft, Upgrade, BuildShipModule],
             ModuleRole::Comms => &[DistressCall, Camera],
@@ -136,10 +188,10 @@ impl ModuleRole {
     }
 }
 
-/// Something a terminal can do, given by a working module of the ship it is on, see ModuleRole::capabilities
+/// Something a terminal can do, given by a working module of the ship it is on, see ModuleRole::capabilities.
+/// Docking isn't one: every terminal in a module with docking ports has it, see terminal.rs.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Capability {
-    Docking,
     Generator,
     Recharge,
     Inventory,
@@ -254,9 +306,10 @@ mod tests {
 
     #[test]
     fn capabilities() {
-        let ship = ModuleRole::Lifeboat.capabilities().union(ModuleRole::Generator.capabilities());
-        assert!(ship.has(Capability::Docking) && ship.has(Capability::Generator));
-        assert!(!ship.has(Capability::Craft));
+        let ship = ModuleRole::Workshop.capabilities().union(ModuleRole::Generator.capabilities());
+        assert!(ship.has(Capability::Craft) && ship.has(Capability::Generator));
+        assert!(!ModuleRole::Lifeboat.capabilities().has(Capability::Generator));
+        assert!(!ship.has(Capability::SpaceTravel));
         assert!(Capabilities::ALL.has(Capability::SpaceTravel));
     }
 }

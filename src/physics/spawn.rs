@@ -6,7 +6,7 @@ use box2d_rs::b2_math::B2vec2;
 use crate::{
     derelict::{Derelict, ModuleArt, RoleArt},
     drill_station::{DrillStation, REPAIR_COST, REPAIR_POWER},
-    module_roles::{ModuleRole, NeedsRepair, assign_roles},
+    module_roles::{ModuleRole, NeedsRepair, PORT_MISSING_CHANCE, assign_roles},
     spacecraft::SpacecraftPart,
     generator::Generator,
     Sandbox,
@@ -223,11 +223,12 @@ pub(crate) fn plain_cargo_module() -> impl Bundle {
 }
 
 /// Spawns a cargo module with a role, without ports on its east and west sides, as the cargo modules of the world file
-/// have. It stores as much as its role does, has the inside and the art of its role, and is broken if its role needs
-/// repairs. The lifeboat has a handcrank and the hull HUD, and the battery module a handcrank and its charge on its
-/// hull. See module_roles.rs.
+/// have. It stores as much as its role does, and has the inside and the art of its role. The lifeboat has a handcrank
+/// and the hull HUD, and the battery module a handcrank and its charge on its hull. See module_roles.rs.
+/// One `found` in the world is broken if its role needs repairs, and may be missing its north or south port too. One
+/// built at the workshop works, and has both.
 #[allow(clippy::too_many_arguments)]
-fn spawn_role_module(
+pub(crate) fn spawn_role_module(
     commands: &mut Commands,
     asset_server: &AssetServer,
     worlds: &mut PhysicsWorlds,
@@ -235,12 +236,16 @@ fn spawn_role_module(
     position: B2vec2,
     angle: f32,
     role: ModuleRole,
+    found: bool,
 ) -> Option<Entity> {
-    let left_out = &STARTING_CARGO_LEFT_OUT;
+    let mut left_out = STARTING_CARGO_LEFT_OUT.to_vec();
+    if found && !role.keeps_ports() {
+        left_out.extend([Side::North, Side::South].into_iter().filter(|_| fastrand::f32() < PORT_MISSING_CHANCE));
+    }
     let marker = (CargoModule, role, RawStorage::new(role.storage_capacity()));
     let inside = Some(role.inside());
     let module =
-        spawn_prefab_with(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, 1., left_out, inside, marker)?;
+        spawn_prefab_with(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, 1., &left_out, inside, marker)?;
     let mut entity = commands.entity(module);
     match role {
         ModuleRole::Lifeboat => {
@@ -254,7 +259,7 @@ fn spawn_role_module(
         }
         _ => {}
     }
-    if let Some(needs_repair) = role.needs_repair() {
+    if found && let Some(needs_repair) = role.needs_repair() {
         entity.insert(needs_repair);
     }
     let overlay = match role.art() {
@@ -331,7 +336,7 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
     for (spawn, role) in spawns.into_iter().zip(roles) {
         let Spawn { position, angle, derelict, .. } = spawn;
         if let Some(role) = role {
-            let spawned = spawn_role_module(commands, asset_server, worlds, id, position, angle, role);
+            let spawned = spawn_role_module(commands, asset_server, worlds, id, position, angle, role, true);
             if derelict && let Some(entity) = spawned {
                 commands.entity(entity).insert(Derelict);
             }

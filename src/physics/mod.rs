@@ -15,7 +15,7 @@ pub(crate) use spawn::{
     Asteroid, CARGO_MODULE_PATH, CargoModule, DRILL_STATION_PATH, RawMaterial, ShipAlpha,
     FLYABLE_SHIP, MINING_SHIP, SHIP_HALF_SIZE, WIDE_FRAME_MODULE_PATH, WideFrameModule, free_spot, plain_cargo_module, prefab_sprite,
     spawn_player,
-    spawn_prefab, spawn_prefab_scaled, spawn_ship,
+    spawn_prefab, spawn_prefab_scaled, spawn_role_module, spawn_ship,
 };
 pub(crate) use world::{InWorld, InteractableDef, LinkKind, PhysicsWorld, PhysicsWorlds, UserData, WorldId};
 

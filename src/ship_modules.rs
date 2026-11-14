@@ -1,6 +1,7 @@
 //! Ship modules built onto the docking ports of another: the cockpit and the engine of the spacecraft, the claw
-//! module, which chomps what drifts into it while the ship powers it, see claw.rs, and the drill module, which doesn't
-//! drill yet. A port gets a blueprint at a
+//! module, which chomps what drifts into it while the ship powers it, see claw.rs, the drill module, see
+//! ship_drill.rs, and every cargo module with a role, at a far higher cost, see module_roles.rs. A port gets a
+//! blueprint at a
 //! terminal, drawn where the module will be. While autobuild is on, the blueprint takes the raw
 //! materials it needs from the storage of the ship, one every AUTOBUILD_SECONDS. Once it has them all, or right away in
 //! free mode, the module is built in its place and docked to the ship, see LinkKind::Dock.
@@ -25,9 +26,10 @@ use crate::{
     FreeMode,
     claw::{CLAW_MODULE_PATH, ClawModule},
     effects::Gain,
+    module_roles::ModuleRole,
     physics::{
-        self, InWorld, PhysicsWorld, PhysicsWorlds, RawMaterial, WorldId, extension_ports, load_json, meters_to_world,
-        prefab_sprite, spawn_prefab, to_b2, to_vec2,
+        self, CARGO_MODULE_PATH, InWorld, PhysicsWorld, PhysicsWorlds, RawMaterial, WorldId, extension_ports, load_json,
+        meters_to_world, prefab_sprite, spawn_prefab, spawn_role_module, to_b2, to_vec2,
     },
     player::Player,
     power::UsesPower,
@@ -123,16 +125,19 @@ impl PortName {
     }
 }
 
-/// The ship modules that can be built on a docking port
+/// The ship modules that can be built on a docking port: the small ones, and the cargo modules with a role, see
+/// module_roles.rs
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum ShipModuleType {
     Cockpit,
     Engine,
     Claw,
     Drill,
+    Role(ModuleRole),
 }
 
 impl ShipModuleType {
+    /// The small ones. The cargo modules are ModuleRole::ALL.
     pub(crate) const ALL: [ShipModuleType; 4] =
         [ShipModuleType::Cockpit, ShipModuleType::Engine, ShipModuleType::Claw, ShipModuleType::Drill];
 
@@ -141,13 +146,14 @@ impl ShipModuleType {
         match self {
             ShipModuleType::Cockpit => Some(SpacecraftPart::Cockpit),
             ShipModuleType::Engine => Some(SpacecraftPart::Engine),
-            ShipModuleType::Claw | ShipModuleType::Drill => None,
+            ShipModuleType::Claw | ShipModuleType::Drill | ShipModuleType::Role(_) => None,
         }
     }
 
     pub(crate) fn name(self) -> &'static str {
         match (self, self.part()) {
             (_, Some(part)) => part.name(),
+            (ShipModuleType::Role(role), _) => role.title(),
             (ShipModuleType::Drill, None) => "Drill",
             (_, None) => "Claw",
         }
@@ -157,18 +163,21 @@ impl ShipModuleType {
     pub(crate) fn cost(self) -> &'static [(RawMaterial, u32)] {
         match (self, self.part()) {
             (_, Some(part)) => part.cost(),
+            (ShipModuleType::Role(role), _) => role.build_cost(),
             (ShipModuleType::Drill, None) => &[(RawMaterial::Metal, 5), (RawMaterial::ElectronicCircuit, 1)],
             (_, None) => &[(RawMaterial::Metal, 4), (RawMaterial::ElectronicCircuit, 1)],
         }
     }
 
-    /// The prefab it is built as, which docks by its first extension port
+    /// The prefab it is built as, which docks by its first extension port, or a cargo module by its south one, see
+    /// DockingPorts
     fn path(self) -> &'static str {
         match self {
             ShipModuleType::Cockpit => COCKPIT_MODULE_PATH,
             ShipModuleType::Engine => ENGINE_MODULE_PATH,
             ShipModuleType::Claw => CLAW_MODULE_PATH,
             ShipModuleType::Drill => DRILL_MODULE_PATH,
+            ShipModuleType::Role(_) => CARGO_MODULE_PATH,
         }
     }
 }
@@ -314,29 +323,39 @@ pub(crate) struct DrillModule {
 pub(crate) struct ShipPart(pub(crate) SpacecraftPart);
 
 /// The port each ship module type docks by: its side and where it is on the module, by the module's prefab. None when
-/// the prefab has no extension port.
+/// the prefab has no extension port. A cargo module with a role docks by its south port, as it has none on its east and
+/// west sides, see spawn_role_module.
 #[derive(Resource)]
-struct DockingPorts(HashMap<&'static str, Option<(Side, B2vec2)>>);
+struct DockingPorts {
+    by_path: HashMap<&'static str, Option<(Side, B2vec2)>>,
+    cargo_module: Option<(Side, B2vec2)>,
+}
 
 impl DockingPorts {
     fn of(&self, module: ShipModuleType) -> Option<(Side, B2vec2)> {
-        self.0.get(module.path()).copied().flatten()
+        match module {
+            ShipModuleType::Role(_) => self.cargo_module,
+            _ => self.by_path.get(module.path()).copied().flatten(),
+        }
     }
 }
 
 fn load_docking_ports(mut commands: Commands) {
-    let mut ports = HashMap::new();
+    // The first port of `path`, or its first on `side`
+    let port = |path: &str, side: Option<Side>| {
+        let port = extension_ports(path, &load_json(path)).into_iter()
+            .filter_map(|(name, at)| Some((PortName::from_rube(&name)?.side, at)))
+            .find(|(port_side, _)| side.is_none_or(|side| *port_side == side));
+        if port.is_none() {
+            warn!("{path} needs an extension port to be docked by");
+        }
+        port
+    };
+    let mut by_path = HashMap::new();
     for path in ShipModuleType::ALL.map(ShipModuleType::path) {
-        ports.entry(path).or_insert_with(|| {
-            let port = extension_ports(path, &load_json(path)).into_iter()
-                .find_map(|(name, at)| Some((PortName::from_rube(&name)?.side, at)));
-            if port.is_none() {
-                warn!("{path} needs an extension port to be docked by");
-            }
-            port
-        });
+        by_path.entry(path).or_insert_with(|| port(path, None));
     }
-    commands.insert_resource(DockingPorts(ports));
+    commands.insert_resource(DockingPorts { by_path, cargo_module: port(CARGO_MODULE_PATH, Some(Side::South)) });
 }
 
 /// Where a module docks to a port of another, relative to the other one, and how it is turned: with its own port on
@@ -435,6 +454,10 @@ fn build_ship_modules(
             };
             let path = built.path();
             let module = match (built, built.part()) {
+                // Working and the players' own, with both its ports
+                (ShipModuleType::Role(role), _) => {
+                    spawn_role_module(&mut commands, &asset_server, &mut worlds, id, position, angle, role, false)
+                }
                 (_, Some(part)) => spawn_prefab(&mut commands, &asset_server, &mut worlds, id, path, position, angle, ShipPart(part)),
                 (ShipModuleType::Drill, None) => spawn_prefab(&mut commands, &asset_server, &mut worlds, id, path, position, angle, DrillModule::default()),
                 (_, None) => spawn_prefab(&mut commands, &asset_server, &mut worlds, id, path, position, angle, ClawModule::default()),

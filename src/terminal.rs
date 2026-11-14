@@ -116,6 +116,9 @@ enum Menu {
     BuildShipModule,
     /// The ship modules that can be built on the port with this index in the ExtensionPorts of this module
     ChooseShipModule(Entity, usize),
+    /// The cargo modules that can be built on that same port, see module_roles.rs, in a menu of their own, as the
+    /// screen has no room for them all among the others
+    ChooseCargoModule(Entity, usize),
     /// What the docking sensors of the ship see, and docking to another ship once the ports are aligned, see
     /// ship_modules.rs
     Docking,
@@ -401,7 +404,8 @@ impl Menu {
             Command::Open(Menu::SpaceTravel) => has(Capability::SpaceTravel),
             // A ship needs a cockpit to be piloted too, see pilot.rs
             Command::Open(Menu::Pilot) => has(Capability::Pilot) && context.spacecraft.has(SpacecraftPart::Cockpit),
-            Command::Open(Menu::Docking) => has(Capability::Docking),
+            // Docks the terminal's own module by its ports, so it is there whenever that has any, whatever its role
+            Command::Open(Menu::Docking) => context.ports.is_some_and(|ports| !ports.ports.is_empty()),
             Command::Open(Menu::Recharge) => has(Capability::Recharge),
             Command::Open(Menu::Generator) => has(Capability::Generator),
             Command::Open(Menu::Camera) => has(Capability::Camera),
@@ -509,8 +513,16 @@ impl Menu {
                 }
                 Some(_) => vec![("Dock".to_owned(), Command::Disabled)],
             },
+            // The small ones, and the cargo modules in a menu of their own
             Menu::ChooseShipModule(ship_module, index) => ShipModuleType::ALL.iter()
                 .map(|&module| (module.name().to_owned(), Command::Do(Task::StartShipModule(ship_module, index, module))))
+                .chain(std::iter::once(("Cargo modules".to_owned(), Command::Open(Menu::ChooseCargoModule(ship_module, index)))))
+                .collect(),
+            Menu::ChooseCargoModule(ship_module, index) => ModuleRole::ALL.iter()
+                .map(|&role| {
+                    let module = ShipModuleType::Role(role);
+                    (module.name().to_owned(), Command::Do(Task::StartShipModule(ship_module, index, module)))
+                })
                 .collect(),
             Menu::SpaceTravel => vec![match spacecraft.can_travel(fuel) {
                 true => ("Travel!".to_owned(), Command::Do(Task::Travel)),
@@ -576,6 +588,7 @@ impl Menu {
             | Menu::Pilot
             | Menu::BuildShipModule
             | Menu::ChooseShipModule(..)
+            | Menu::ChooseCargoModule(..)
             | Menu::Docking
             | Menu::SpaceTravel
             | Menu::Recharge
@@ -786,7 +799,7 @@ fn icon(command: Command) -> &'static str {
             Menu::AstronautInventory => "🎒",
             Menu::Craft => "🔧",
             Menu::Upgrade => "🔼",
-            Menu::BuildShipModule | Menu::ChooseShipModule(..) => "🔨",
+            Menu::BuildShipModule | Menu::ChooseShipModule(..) | Menu::ChooseCargoModule(..) => "🔨",
             Menu::SpaceTravel => "🌠",
             Menu::OperationPanels => "📟",
             Menu::Pilot => "🎮",
@@ -1001,10 +1014,13 @@ fn choose_in_terminals(
                 let side = ports.ports[index].name.title().to_lowercase();
                 screen.message = Some(format!("{} blueprint on the {side} port.", built.name()));
             }
-            // Back to the ports, where it shows
-            if let Some((menu, selected)) = screen.parents.pop() {
+            // Back to the ports, where it shows, past the menu of the small modules from the one of the cargo modules
+            while let Some((menu, selected)) = screen.parents.pop() {
                 screen.menu = menu;
                 screen.selected = selected;
+                if menu == Menu::BuildShipModule {
+                    break;
+                }
             }
             continue;
         }
@@ -1320,7 +1336,7 @@ fn draw_terminals(
                 let entries = screen.menu.current_entries(&context);
                 // The port the screen is about flashes in deep space
                 match (screen.menu, entries.get(screen.selected).map(|(_, command)| *command)) {
-                    (Menu::ChooseShipModule(module, index), _)
+                    (Menu::ChooseShipModule(module, index) | Menu::ChooseCargoModule(module, index), _)
                     | (_, Some(Command::Open(Menu::ChooseShipModule(module, index)))) => flashed.0.push((module, index)),
                     _ => {}
                 }
@@ -1459,6 +1475,7 @@ fn draw_terminal(
             Menu::Upgrade => "Upgrade astronaut".to_owned(),
             Menu::BuildShipModule => "Build ship module".to_owned(),
             Menu::ChooseShipModule(..) => "Choose ship module".to_owned(),
+            Menu::ChooseCargoModule(..) => "Choose cargo module".to_owned(),
             Menu::Docking => "Docking".to_owned(),
             Menu::SpaceTravel => "Space travel".to_owned(),
             Menu::Recharge => "Recharge astronauts".to_owned(),
