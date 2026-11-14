@@ -15,6 +15,7 @@ use crate::{
     camera::MINIMAP_SIZE,
     interact::Interactable,
     inventory::InventoryScreen,
+    particles::material_color,
     physics::{ART_PIXELS_PER_METER, PIXELS_PER_METER, PhysicsWorlds, RawMaterial, WorldId, meters_to_world},
     player::{Player, PlayerParts},
     spacecraft::tethered_to,
@@ -23,8 +24,9 @@ use crate::{
 };
 
 const BACKGROUND_ART: &str = "4x/raw-material-indicator-background.png";
-/// The materials of the bars, from the left
+/// The materials of the bars, from the left. Each is filled with the color of its material, see material_color.
 pub(crate) const BARS: [RawMaterial; 3] = [RawMaterial::Metal, RawMaterial::Ice, RawMaterial::ElectronicCircuit];
+/// The green of the art, for other bars, as the damage bar of junk
 pub(crate) const BAR_COLOR: Color = Color::srgb(0x9b as f32 / 255., 0xbc as f32 / 255., 0x0f as f32 / 255.);
 /// One pixel of the 1x art, in bevy world units
 pub(crate) const ART_PIXEL: f32 = PIXELS_PER_METER / ART_PIXELS_PER_METER;
@@ -96,9 +98,10 @@ pub(crate) fn spawn_bar_sprites(
     layers: RenderLayers,
 ) -> BarSprites {
     let bottom = middle.y + (layout.bottom - layout.background.y / 2.) * ART_PIXEL;
-    let bars = layout.lefts.map(|left| {
-        let x = middle.x + (left + layout.size.x / 2. - layout.background.x / 2.) * ART_PIXEL;
-        commands.spawn((Bar, Sprite::from_color(BAR_COLOR, Vec2::ZERO), Transform::from_xyz(x, bottom, z), layers.clone())).id()
+    let bars = std::array::from_fn(|index| {
+        let x = middle.x + (layout.lefts[index] + layout.size.x / 2. - layout.background.x / 2.) * ART_PIXEL;
+        let sprite = Sprite::from_color(material_color(BARS[index]), Vec2::ZERO);
+        commands.spawn((Bar, sprite, Transform::from_xyz(x, bottom, z), layers.clone())).id()
     });
     BarSprites { layout, bars, bottom }
 }
@@ -143,17 +146,17 @@ fn add_material_indicators(
     let layout = &INDICATOR_LAYOUT;
     let size = layout.background * MINIMAP_PIXELS_PER_ART_PIXEL;
     for (player, parts) in &players {
-        let bars = layout.lefts.map(|left| {
+        let bars = std::array::from_fn(|index| {
             commands.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    left: percent(left, layout.background.x),
+                    left: percent(layout.lefts[index], layout.background.x),
                     bottom: percent(layout.bottom, layout.background.y),
                     width: percent(layout.size.x, layout.background.x),
                     height: Val::Percent(0.),
                     ..default()
                 },
-                BackgroundColor(BAR_COLOR),
+                BackgroundColor(material_color(BARS[index])),
             )).id()
         });
         let node = commands.spawn((

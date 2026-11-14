@@ -5,7 +5,7 @@ use box2d_rs::b2_math::B2vec2;
 
 use crate::{
     derelict::{Derelict, ModuleArt, RoleArt},
-    drill_station::{DrillStation, REPAIR_COST},
+    drill_station::{DrillStation, REPAIR_COST, REPAIR_POWER},
     module_roles::{ModuleRole, NeedsRepair, StartingCircuits, assign_roles, starting_circuits},
     spacecraft::SpacecraftPart,
     generator::Generator,
@@ -16,7 +16,8 @@ use crate::{
     interact::{self, Action},
     junk::{JUNK_A_PATH, Junk},
     lights, material_bars,
-    module_hud::ModuleHud,
+    battery_indicator,
+    module_hud::{HullBattery, ModuleHud},
     player::ASTRONAUT_PATH,
     asteroids::{AsteroidKind, Immune},
     storage::{CARGO_MODULE_CAPACITY, RawStorage},
@@ -223,7 +224,8 @@ pub(crate) fn plain_cargo_module() -> impl Bundle {
 
 /// Spawns a cargo module with a role, without ports on its east and west sides, as the cargo modules of the world file
 /// have. It stores as much as its role does, has the inside and the art of its role, and is broken if its role needs
-/// repairs. The lifeboat has the handcrank and the hull HUD. See module_roles.rs.
+/// repairs. The lifeboat has a handcrank and the hull HUD, and the battery module a handcrank and its charge on its
+/// hull. See module_roles.rs.
 #[allow(clippy::too_many_arguments)]
 fn spawn_role_module(
     commands: &mut Commands,
@@ -247,18 +249,27 @@ fn spawn_role_module(
         ModuleRole::Generator => {
             entity.insert(Generator::default());
         }
+        ModuleRole::Battery => {
+            entity.insert(Handcrank);
+        }
         _ => {}
     }
-    if let Some(cost) = role.repair_cost() {
-        entity.insert(NeedsRepair(cost));
+    if let Some(needs_repair) = role.needs_repair() {
+        entity.insert(needs_repair);
     }
-    if let Some(art) = role.art() {
-        let overlay = commands.spawn((
-            RoleArt,
-            Sprite::from_image(asset_server.load(art)),
-            Transform::from_xyz(0., 0., ROLE_ART_Z),
-            id.render_layers(),
-        )).id();
+    let overlay = match role.art() {
+        Some(art) => Some(commands.spawn(Sprite::from_image(asset_server.load(art))).id()),
+        // The battery module shows the charge of its on-board battery on its hull, with the full size battery
+        // animation of the battery panels, see module_hud.rs
+        None if role == ModuleRole::Battery => {
+            let layout = asset_server.add(TextureAtlasLayout::from_grid(battery_indicator::FRAME, battery_indicator::FRAMES, 1, None, None));
+            let sprite = Sprite::from_atlas_image(asset_server.load(battery_indicator::ART), TextureAtlas { layout, index: 0 });
+            Some(commands.spawn((sprite, HullBattery::new())).id())
+        }
+        None => None,
+    };
+    if let Some(overlay) = overlay {
+        commands.entity(overlay).insert((RoleArt, Transform::from_xyz(0., 0., ROLE_ART_Z), id.render_layers()));
         commands.entity(module).add_child(overlay);
     }
     Some(module)
@@ -355,7 +366,7 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
             "spawn_drill_station" => {
                 // In front of the asteroid it is on
                 let in_front = Transform::from_xyz(0., 0., 1.1);
-                let station = (UsesPower, DrillStation::default(), NeedsRepair(&REPAIR_COST));
+                let station = (UsesPower, DrillStation::default(), NeedsRepair { cost: &REPAIR_COST, power: REPAIR_POWER });
                 spawn_prefab(commands, asset_server, worlds, id, DRILL_STATION_PATH, position, angle, station)
                     .inspect(|station| { commands.entity(*station).insert(in_front); })
             }

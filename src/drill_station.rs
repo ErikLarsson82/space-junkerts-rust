@@ -30,8 +30,10 @@ const ANIMATION_OFFSET: Vec2 = Vec2::new(0., -36.);
 // How fast a new asteroid leaves its chute, away from the middle of the station, in m/s
 const CHUTE_SPEED: f32 = 0.5;
 
-/// What it takes to repair a drill station, taken from what the astronaut carries, see NeedsRepair
+/// What it takes to repair a drill station, taken from what the astronaut carries, and the charge whatever powers it
+/// has to have altogether, see NeedsRepair
 pub(crate) const REPAIR_COST: [(RawMaterial, u32); 1] = [(RawMaterial::Metal, 5)];
+pub(crate) const REPAIR_POWER: u32 = 40;
 
 /// A drill station, which drills while it is `on` and Powered. It starts out broken, see NeedsRepair, and can only be
 /// switched on once it is repaired, at its terminal.

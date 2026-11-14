@@ -19,6 +19,7 @@ mod generator;
 mod enemy;
 mod interact;
 mod inventory;
+mod drops;
 mod junk;
 mod module_roles;
 mod lights;

@@ -17,23 +17,22 @@
 					{
 						"center" : 
 						{
-							"x" : 2.054732322692871,
-							"y" : -2.157221794128418
+							"x" : 0.2907186746597290,
+							"y" : -2.981151342391968
 						},
-						"radius" : 0.1830663681030273
+						"radius" : 0.2619006335735321
 					},
 					"customProperties" : 
 					[
 						
 						{
-							"name" : "portal_to",
-							"string" : "deep-space"
+							"bool" : true,
+							"name" : "cargo"
 						}
 					],
 					"density" : 1,
 					"friction" : 0.2,
-					"name" : "portal_fixture",
-					"sensor" : true
+					"name" : "cargo_fixture"
 				},
 				
 				{
@@ -57,6 +56,30 @@
 					"density" : 1,
 					"friction" : 0.2,
 					"name" : "terminal_fixture"
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : 2.054732322692871,
+							"y" : -2.157221794128418
+						},
+						"radius" : 0.1830663681030273
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "portal_to",
+							"string" : "deep-space"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "portal_fixture",
+					"sensor" : true
 				}
 			],
 			"linearVelocity" : 0,

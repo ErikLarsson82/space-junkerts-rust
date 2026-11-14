@@ -26,11 +26,14 @@ pub(crate) enum ModuleRole {
     Comms,
     Silo,
     NavCore,
+    /// An extra on-board battery, which can be handcranked like the lifeboat's
+    Battery,
 }
 
 impl ModuleRole {
     /// What spawn_cargo_module_easy and spawn_cargo_module_difficult pick from
-    pub(crate) const EASY: [ModuleRole; 3] = [ModuleRole::Comms, ModuleRole::Generator, ModuleRole::Workshop];
+    pub(crate) const EASY: [ModuleRole; 4] =
+        [ModuleRole::Comms, ModuleRole::Generator, ModuleRole::Workshop, ModuleRole::Battery];
     pub(crate) const DIFFICULT: [ModuleRole; 3] = [ModuleRole::Silo, ModuleRole::Comms, ModuleRole::NavCore];
 
     /// The role a spawn point of the world file stands for, or picks from
@@ -52,13 +55,15 @@ impl ModuleRole {
             ModuleRole::Comms => "comms module",
             ModuleRole::Silo => "silo",
             ModuleRole::NavCore => "nav core",
+            ModuleRole::Battery => "battery module",
         }
     }
 
-    /// Its art, drawn over the middle of the cargo module's hull. The lifeboat has the hull HUD there instead.
+    /// Its art, drawn over the middle of the cargo module's hull. The lifeboat has the hull HUD there instead, and the
+    /// battery module the battery animation, showing its charge, see module_hud.rs.
     pub(crate) fn art(self) -> Option<&'static str> {
         match self {
-            ModuleRole::Lifeboat => None,
+            ModuleRole::Lifeboat | ModuleRole::Battery => None,
             ModuleRole::Generator => Some("4x/generator-module.png"),
             ModuleRole::Workshop => Some("4x/workshop-module.png"),
             ModuleRole::Comms => Some("4x/comms-module.png"),
@@ -76,6 +81,7 @@ impl ModuleRole {
             ModuleRole::Comms => &[DistressCall, Camera],
             ModuleRole::Silo => &[Inventory],
             ModuleRole::NavCore => &[Pilot, SpaceTravel],
+            ModuleRole::Battery => &[Recharge],
         })
     }
 
@@ -88,7 +94,21 @@ impl ModuleRole {
             ModuleRole::Comms => Some(&[(Metal, 8), (Ice, 3), (ElectronicCircuit, 1)]),
             ModuleRole::Silo => Some(&[(Metal, 11), (Ice, 3), (ElectronicCircuit, 2)]),
             ModuleRole::NavCore => Some(&[(Metal, 9), (Ice, 2), (ElectronicCircuit, 1)]),
+            ModuleRole::Battery => Some(&[(Metal, 7), (Ice, 2)]),
         }
+    }
+
+    /// What it takes to repair it, if it starts out broken: the raw materials of repair_cost, and the charge its ship
+    /// has to have altogether, more for the difficult ones
+    pub(crate) fn needs_repair(self) -> Option<NeedsRepair> {
+        let power = match self {
+            ModuleRole::Lifeboat => 0,
+            ModuleRole::Generator | ModuleRole::Workshop | ModuleRole::Battery => 40,
+            ModuleRole::Comms => 60,
+            ModuleRole::Silo => 80,
+            ModuleRole::NavCore => 100,
+        };
+        self.repair_cost().map(|cost| NeedsRepair { cost, power })
     }
 
     /// How much of each raw material it stores. Only the workshop and the silo store anything, the silo a lot.
@@ -101,8 +121,8 @@ impl ModuleRole {
     }
 
     /// The world file of its inside. Every role has the cargo module's body, so this is what tells them apart inside,
-    /// in place of the portal_to of cargo-module.json. Only the lifeboat's has an on-board battery, and only the
-    /// lifeboat's and the workshop's a cargo spot.
+    /// in place of the portal_to of cargo-module.json. Only the lifeboat's and the battery module's have an on-board
+    /// battery, and only the lifeboat's and the workshop's a cargo spot.
     pub(crate) fn inside(self) -> &'static str {
         match self {
             ModuleRole::Lifeboat => "lifeboat-layout",
@@ -111,6 +131,7 @@ impl ModuleRole {
             ModuleRole::Comms => "comms-module-layout",
             ModuleRole::Silo => "silo-module-layout",
             ModuleRole::NavCore => "nav-core-module-layout",
+            ModuleRole::Battery => "battery-module-layout",
         }
     }
 }
@@ -152,11 +173,16 @@ impl Capabilities {
     }
 }
 
-/// A module that is broken, and what it takes to repair it at its terminal. It gives the ship nothing meanwhile.
+/// A module that is broken, and what it takes to repair it at its terminal: the raw materials, taken from what the
+/// astronaut carries, and `power`, the charge its ship has to have altogether to bring it back to life, which is only
+/// measured, not used up, see ShipCharge. It gives the ship nothing meanwhile.
 /// While it is derelict too, power only wakes its terminal, for the repair: it stays derelict until it is repaired,
 /// see derelict.rs.
 #[derive(Component)]
-pub(crate) struct NeedsRepair(pub(crate) &'static [(RawMaterial, u32)]);
+pub(crate) struct NeedsRepair {
+    pub(crate) cost: &'static [(RawMaterial, u32)],
+    pub(crate) power: u32,
+}
 
 /// How many electronic circuits a cargo module starts with in its cargo spot, see inventory.rs
 #[derive(Component)]
@@ -211,8 +237,10 @@ mod tests {
 
     #[test]
     fn no_role_twice() {
+        // As in the world file
         let spawns = [
             "spawn_cargo_module_lifeboat",
+            "spawn_cargo_module_easy",
             "spawn_cargo_module_easy",
             "spawn_cargo_module_easy",
             "spawn_cargo_module_difficult",
@@ -223,16 +251,16 @@ mod tests {
         for _ in 0..50 {
             let roles = assign_roles(&spawns);
             assert_eq!(roles[0], Some(ModuleRole::Lifeboat));
-            assert_eq!(roles[6], None);
+            assert_eq!(roles[7], None);
             let given: Vec<ModuleRole> = roles.iter().flatten().copied().collect();
-            assert_eq!(given.len(), 6);
+            assert_eq!(given.len(), 7);
             for (index, role) in given.iter().enumerate() {
                 assert!(!given[index + 1..].contains(role), "{role:?} given twice");
             }
-            for index in 1..3 {
+            for index in 1..4 {
                 assert!(ModuleRole::EASY.contains(&roles[index].unwrap()));
             }
-            for index in 3..6 {
+            for index in 4..7 {
                 assert!(ModuleRole::DIFFICULT.contains(&roles[index].unwrap()));
             }
         }

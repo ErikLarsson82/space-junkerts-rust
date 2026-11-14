@@ -38,12 +38,13 @@ use crate::{
     interact::{BatteryCharge, Interactable, ON_BOARD_CAPACITY},
     inventory::{CargoInventory, equipment_name},
     nicknames::Nickname,
+    particles::material_color,
     physics::{
         CargoModule, InWorld, PIXELS_PER_METER, PhysicsWorlds, RawMaterial, ShipAlpha, WideFrameModule, WorldId,
         world_to_meters,
     },
     player::{Player, PlayerParts},
-    power::Powered,
+    power::{Powered, ShipCharge},
     ship_modules::{DockingSensor, DrillModule, ExtensionPorts, FlashedPorts, PortState, ShipModuleType, ShipPart},
     spacecraft::{self, Fuel, Spacecraft, SpacecraftPart, Victory, tethered_to},
     storage::{ASTRONAUT_CAPACITY_PER_UPGRADE, RawStorage},
@@ -82,6 +83,8 @@ const CRANK_REACH: f32 = 0.7;
 // let go of slows down, in seconds
 const CRANK_SMOOTH_SECONDS: f32 = 0.3;
 const CRANK_SPIN_DOWN_SECONDS: f32 = 0.5;
+// How many characters wide the bar of the power a repair needs is, see repair_status
+const POWER_BAR_CELLS: usize = 20;
 // A handcrank turning at least this fast lights the lightning bolts of its ship, see module_hud.rs. Its speed only
 // dies away after the sticks let go, so it never quite reaches 0.
 const CRANK_LIT_TURNS_PER_SECOND: f32 = 0.2;
@@ -725,9 +728,11 @@ impl TerminalScreen {
         self.open && self.menu == Menu::Handcrank
     }
 
-    /// The module whose handcrank this screen is turning fast enough to make charge, see module_hud.rs
-    pub(crate) fn handcranked(&self) -> Option<Entity> {
-        self.module.filter(|_| self.cranking() && self.crank.turns_per_second() >= CRANK_LIT_TURNS_PER_SECOND)
+    /// The screen turns a handcrank fast enough to make charge, see module_hud.rs. It is the handcrank of the module the
+    /// astronaut is inside of, as it charges the battery there, see handcrank_batteries. Not always the screen's
+    /// `module`, as a battery panel's screen has none.
+    pub(crate) fn handcranking(&self) -> bool {
+        self.cranking() && self.crank.turns_per_second() >= CRANK_LIT_TURNS_PER_SECOND
     }
 }
 
@@ -874,8 +879,9 @@ fn stretch_terminal(mut images: Query<&mut ImageNode, (With<TerminalUi>, Added<I
 /// Back from the root menu closes the terminal.
 fn choose_in_terminals(
     mut commands: Commands,
-    mut players: Query<(&ControllerInput, &mut TerminalScreen, &InWorld, &Transform, &mut RawStorage, &mut Player, &mut Upgrades)>,
+    mut players: Query<(Entity, &ControllerInput, &mut TerminalScreen, &InWorld, &Transform, &mut RawStorage, &mut Player, &mut Upgrades)>,
     mut modules: Query<(Entity, &mut RawStorage, &InWorld, &Transform), Without<TerminalScreen>>,
+    ship_charge: ShipCharge,
     mut cargo_holds: Query<(&InWorld, &mut CargoInventory)>,
     powered: Query<(), With<Powered>>,
     interactables: Query<(&Interactable, Option<&ChildOf>)>,
@@ -889,7 +895,9 @@ fn choose_in_terminals(
     mut victories: MessageWriter<Victory>,
 ) {
     let views = Views::new(&interactables, &derelicts, &machines.nicknames, &machines.roles, &worlds, &main_view);
-    for (controller_input, mut screen, in_world, transform, mut carried, mut player, mut upgrades) in &mut players {
+    // The charge of each astronaut's battery, for the handheld batteries that count towards a ship's, see ShipCharge
+    let handheld: HashMap<Entity, u32> = players.iter().map(|(entity, .., player, _)| (entity, player.power as u32)).collect();
+    for (_, controller_input, mut screen, in_world, transform, mut carried, mut player, mut upgrades) in &mut players {
         if !screen.open {
             continue;
         }
@@ -947,20 +955,24 @@ fn choose_in_terminals(
             }
             continue;
         }
-        // Paid with what the player carries, free in free mode
+        // Paid with what the player carries, as long as the ship has the charge it needs, which stays where it is.
+        // Free in free mode.
         if let Task::RepairModule = task {
             if let Some(module) = screen.module
-                && let Ok(&NeedsRepair(cost)) = machines.broken.get(module)
+                && let Ok(&NeedsRepair { cost, power }) = machines.broken.get(module)
             {
                 let name = capitalized(&machines.name(module));
-                screen.message = Some(if free.0 || can_afford(cost, &[&mut *carried]) {
+                let charge = ship_charge.of(&worlds, module, |holder| handheld.get(&holder).copied().unwrap_or(0));
+                screen.message = Some(if !free.0 && !can_afford(cost, &[&mut *carried]) {
+                    "You don't carry what it takes to repair it.".into()
+                } else if !free.0 && charge < power {
+                    format!("Not enough power: {charge} of {power}. Charge it, or connect charged modules.")
+                } else {
                     if !free.0 {
                         pay(cost, &mut [&mut *carried]);
                     }
                     commands.entity(module).remove::<NeedsRepair>();
                     format!("{name} repaired.")
-                } else {
-                    "You don't carry what it takes to repair it.".into()
                 });
             }
             continue;
@@ -1247,6 +1259,7 @@ fn draw_terminals(
     free: Res<FreeMode>,
     machines: Machines,
     mut flashed: ResMut<FlashedPorts>,
+    ship_charge: ShipCharge,
 ) {
     flashed.0.clear();
     let views = Views::new(&interactables, &derelicts, &machines.nicknames, &machines.roles, &worlds, &main_view);
@@ -1314,7 +1327,11 @@ fn draw_terminals(
                 let details = match screen.menu {
                     Menu::Root if matches!(module, ModuleKind::Broken) => screen.module
                         .and_then(|module| machines.broken.get(module).ok())
-                        .map(|&NeedsRepair(cost)| repair_status(carried, cost, free.0)),
+                        .map(|needs| {
+                            let handheld = |holder| players.get(holder).map_or(0, |(_, player, ..)| player.power as u32);
+                            let charge = screen.module.map_or(0, |module| ship_charge.of(&worlds, module, handheld));
+                            repair_status(carried, needs, charge, free.0)
+                        }),
                     Menu::SpaceTravel => Some(requirements(&spacecraft, fuel)),
                     Menu::BuildShipModule => Some(ship_module_status(&ship_ports)),
                     Menu::Docking => ports.map(|ports| docking_status(ports.sensor)),
@@ -1347,9 +1364,12 @@ fn draw_inventory(mut tui: Mut<Tui>, title: &str, storage: Option<&RawStorage>) 
             let (count, capacity) = (storage.count(material), storage.capacity(material));
             let full = storage.is_full(material);
             let title = if full { format!("{} (full)", material_name(material)) } else { material_name(material).to_owned() };
+            // The color of the material, as on the storage bars, or red once it is full
+            let color = material_color(material).to_srgba();
+            let [r, g, b] = [color.red, color.green, color.blue].map(|channel| (channel * 255.).round() as u8);
             let gauge = Gauge::default()
                 .block(Block::bordered().title(title))
-                .gauge_style(if full { Style::new().red() } else { Style::new().green() })
+                .gauge_style(if full { Style::new().red() } else { Style::new().fg(ratatui::style::Color::Rgb(r, g, b)) })
                 .ratio((count as f64 / capacity.max(1) as f64).min(1.))
                 .label(format!("{count} / {capacity}"));
             frame.render_widget(gauge, *row);
@@ -1611,14 +1631,22 @@ fn requirements(spacecraft: &Spacecraft, fuel: Fuel) -> Paragraph<'static> {
     Paragraph::new(lines).block(Block::bordered().title("Requirements"))
 }
 
-/// That the module is broken, and what it takes to repair it, out of what the player carries
-fn repair_status(carried: &RawStorage, cost: &[(RawMaterial, u32)], free: bool) -> Paragraph<'static> {
+/// That the module is broken, and what it takes to repair it: the raw materials, out of what the player carries, and
+/// the charge, out of what its ship has altogether, `charge`, with a bar that fills up to what it needs
+fn repair_status(carried: &RawStorage, needs: &NeedsRepair, charge: u32, free: bool) -> Paragraph<'static> {
     let mut lines = vec![Line::from("This is broken."), Line::from("")];
-    lines.extend(cost.iter().map(|&(material, amount)| {
+    lines.extend(needs.cost.iter().map(|&(material, amount)| {
         let have = carried.count(material);
         let line = Line::from(format!("{:<20}{amount:>3}  (have {have})", material_name(material)));
         if free || have >= amount { line } else { line.red() }
     }));
+    let power = needs.power;
+    let enough = free || charge >= power;
+    let filled = (charge.min(power) as usize * POWER_BAR_CELLS).checked_div(power as usize).unwrap_or(POWER_BAR_CELLS);
+    let bar = format!("{}{}", "█".repeat(filled), "░".repeat(POWER_BAR_CELLS - filled));
+    let power_line = Line::from(format!("{:<20}{power:>3}  (have {charge})", "Power"));
+    let bar_line = Line::from(format!("{bar}  {}", if enough { "enough" } else { "charge or connect" }));
+    lines.extend([Line::from(""), if enough { power_line } else { power_line.red() }, if enough { bar_line.green() } else { bar_line.red() }]);
     let title = if free { "Repair needs, free in free mode" } else { "Repair needs" };
     Paragraph::new(lines).block(Block::bordered().title(title))
 }

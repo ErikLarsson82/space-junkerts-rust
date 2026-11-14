@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 use box2d_rs::b2_body::BodyPtr;
 
 use crate::{
@@ -51,6 +51,38 @@ pub(crate) struct Powered;
 /// The battery a Powered module runs on this frame, for what drains it by being used, as a ship's drill does
 #[derive(Component)]
 pub(crate) struct RunsOn(pub(crate) Source);
+
+/// How much charge a ship has altogether, which a derelict needs enough of to be repaired, see NeedsRepair
+#[derive(SystemParam)]
+pub(crate) struct ShipCharge<'w, 's> {
+    children: Query<'w, 's, &'static Children>,
+    portals: Query<'w, 's, &'static Interactable>,
+    on_board: Query<'w, 's, (&'static InWorld, &'static BatteryCharge)>,
+    runs_on: Query<'w, 's, &'static RunsOn>,
+}
+
+impl ShipCharge<'_, '_> {
+    /// The charge of every on-board battery of the ship `module` is part of, tethered or docked, and of the handheld
+    /// batteries any of it runs on, which `handheld` gives the charge of, by the astronaut holding it
+    pub(crate) fn of(&self, worlds: &PhysicsWorlds, module: Entity, handheld: impl Fn(Entity) -> u32) -> u32 {
+        let ship = tethered_to(worlds, module);
+        // The on-board batteries are in the worlds the portals of the ship lead into
+        let inside: Vec<WorldId> = ship.iter()
+            .flat_map(|entity| self.children.get(*entity).into_iter().flatten())
+            .filter_map(|child| self.portals.get(*child).ok()?.leads_to())
+            .collect();
+        let on_board: u32 = self.on_board.iter().filter(|(in_world, _)| inside.contains(&in_world.0)).map(|(_, charge)| charge.0).sum();
+        let mut holders: Vec<Entity> = ship.iter()
+            .filter_map(|entity| match self.runs_on.get(*entity).ok()?.0 {
+                Source::Handheld(player) => Some(player),
+                Source::OnBoard(_) => None,
+            })
+            .collect();
+        holders.sort();
+        holders.dedup();
+        on_board + holders.into_iter().map(handheld).sum::<u32>()
+    }
+}
 
 /// Takes `per_second` charge for `seconds` from the battery a module `runs_on`, for what it is used for, as a ship's
 /// drill or a drill station drilling. Only whole units are taken, and what is less than a unit yet is kept in `due`.

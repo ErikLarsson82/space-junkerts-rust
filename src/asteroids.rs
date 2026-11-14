@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use crate::{
     particles::{Burst, DEBRIS, ICE_BURST, METAL_BURST, PULVERIZED, ParticleStyle},
     physics::{self, PhysicsWorlds, RawMaterial, WorldId, spawn_prefab, to_b2, to_vec2},
-    tools::{CHUNK_YIELD, DrillHits, break_asteroid_a},
+    tools::{DrillHits, break_asteroid_a},
 };
 
 // How long a new asteroid or raw material is immune, and how often it blinks meanwhile, in seconds
@@ -129,7 +129,7 @@ pub(crate) fn spawn_asteroid(
     Some(asteroid)
 }
 
-/// Breaks up an asteroid. An asteroid-a leaves a raw material picked by `yields`, see break_asteroid_a. A bigger one
+/// Breaks up an asteroid. An asteroid-a leaves metal or ice, see break_asteroid_a and drops.rs. A bigger one
 /// splits into smaller ones that fly apart. What it leaves is immune for a moment. Must not be called during a step.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn break_asteroid(
@@ -139,10 +139,9 @@ pub(crate) fn break_asteroid(
     id: WorldId,
     asteroid: Entity,
     kind: AsteroidKind,
-    yields: &[(RawMaterial, f32)],
 ) {
     let Some((into, count)) = kind.splits_into() else {
-        break_asteroid_a(commands, asset_server, worlds, id, asteroid, yields);
+        break_asteroid_a(commands, asset_server, worlds, id, asteroid);
         return;
     };
     // Two things can break the same one in the same step
@@ -231,7 +230,7 @@ fn break_on_hits(
         }
     }
     for (id, asteroid, kind) in broken {
-        break_asteroid(&mut commands, &asset_server, &mut worlds, id, asteroid, kind, &CHUNK_YIELD);
+        break_asteroid(&mut commands, &asset_server, &mut worlds, id, asteroid, kind);
     }
 }
 

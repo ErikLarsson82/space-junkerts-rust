@@ -21,8 +21,6 @@ pub(crate) const CLAW_MODULE_PATH: &str = "assets/claw-module.json";
 const CHOMP_SPRITE: &str = "4x/claw-module-chomp.png";
 const IDLE_SPRITE: &str = "4x/claw-module.png";
 const CHOMP_SECONDS: f32 = 0.15;
-// What a chomped asteroid-a leaves behind, with the chance of each. Ice as often as metal, as ice is needed for fuel.
-pub(crate) const CLAW_YIELD: [(RawMaterial, f32); 2] = [(RawMaterial::Metal, 0.5), (RawMaterial::Ice, 0.5)];
 
 #[derive(Component, Default)]
 #[require(UsesPower)]
@@ -74,7 +72,7 @@ fn chomp(
         for entity in chomped {
             if let Ok(&kind) = small_asteroids.get(entity) {
                 // What it breaks up into is immune for a moment, and taken in after that
-                break_asteroid(&mut commands, &asset_server, &mut worlds, in_world.0, entity, kind, &CLAW_YIELD);
+                break_asteroid(&mut commands, &asset_server, &mut worlds, in_world.0, entity, kind);
             } else if let Ok(&material) = raw_materials.get(entity) {
                 let world = worlds.get_mut(in_world.0);
                 // A body touching with more than one fixture is only taken in once. While every storage is full of its

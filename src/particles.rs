@@ -13,7 +13,10 @@ use box2d_rs::{
 };
 
 use crate::{
-    physics::{self, ART_PIXELS_PER_METER, PIXELS_PER_METER, PhysicsWorlds, UserData, WorldId, meters_to_world, to_b2, to_vec2},
+    physics::{
+        self, ART_PIXELS_PER_METER, PIXELS_PER_METER, PhysicsWorlds, RawMaterial, UserData, WorldId, meters_to_world, to_b2,
+        to_vec2,
+    },
     player::Player,
     stun::IMPACT_STUN_SPEED,
 };
@@ -76,6 +79,16 @@ const ICE_DARK: Color = Color::srgb(0x20 as f32 / 255., 0x50 as f32 / 255., 0x98
 const METAL_LIGHT: Color = Color::srgb(0xc0 as f32 / 255., 0xc0 as f32 / 255., 0xc0 as f32 / 255.);
 const METAL: Color = Color::srgb(0x80 as f32 / 255., 0x80 as f32 / 255., 0x80 as f32 / 255.);
 const METAL_DARK: Color = Color::srgb(0x48 as f32 / 255., 0x48 as f32 / 255., 0x48 as f32 / 255.);
+
+/// The color of a raw material, as its burst shows it when a drill wears it away: gray metal, blue ice, and the green
+/// of the art for electronic circuits, which don't burst. The storage bars are filled with it, see material_bars.rs.
+pub(crate) fn material_color(material: RawMaterial) -> Color {
+    match material {
+        RawMaterial::Metal => METAL,
+        RawMaterial::Ice => ICE,
+        RawMaterial::ElectronicCircuit => LIGHTEST,
+    }
+}
 
 /// An explosion of shards all around where a drill wore away ice
 pub(crate) const ICE_BURST: ParticleStyle = ParticleStyle {

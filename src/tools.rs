@@ -13,7 +13,7 @@ use crate::{
         self, Asteroid, InWorld, LinkKind, PIXELS_PER_METER, PhysicsWorld, PhysicsWorlds, RawMaterial, UserData,
         WorldId, meters_to_world, spawn_prefab, to_b2, to_vec2,
     },
-    claw::CLAW_YIELD,
+    drops::next_drop,
     crafting::{Upgrade, Upgrades},
     effects::{Gain, Smoke, Twinkle},
     junk::{Junk, destroy_junk},
@@ -42,9 +42,6 @@ const CHUNK_SIDE: f32 = 0.25;
 // After one hit of the drill a cooldown is required to be enabled again
 const DRILL_SECOND_COOLDOWN: f32 = 0.5;
 const HITS_TO_BREAK_CHUNK: u8 = 1;
-// What an asteroid-a broken up by a hard hit leaves behind, with the chance of each. Whatever is left over leaves
-// nothing. Mostly ice, as ice is needed for fuel and the generators. Drilling one leaves nothing at all.
-pub(crate) const CHUNK_YIELD: [(RawMaterial, f32); 2] = [(RawMaterial::Metal, 0.35), (RawMaterial::Ice, 0.65)];
 // Speed a chunk drifts off with, back and to the side, in m/s. On top of the speed of the asteroid where it broke off.
 const CHUNK_BACK_SPEED: f32 = 0.3;
 const CHUNK_SIDE_SPEED: f32 = 0.5;
@@ -328,7 +325,7 @@ fn use_claws(
         for caught in in_jaws {
             if let Ok((&kind, immune)) = small_asteroids.get(caught) {
                 if !Immune::keeps_off(immune, waits) && claw_level_for(kind).is_some_and(|needed| level >= needed) {
-                    break_asteroid(&mut commands, &asset_server, &mut worlds, in_world.0, caught, kind, &CLAW_YIELD);
+                    break_asteroid(&mut commands, &asset_server, &mut worlds, in_world.0, caught, kind);
                 }
             } else if let Ok((&material, immune)) = materials.get(caught) {
                 if Immune::keeps_off(immune, waits) {
@@ -498,16 +495,14 @@ fn drill(
     }
 }
 
-/// Destroys an asteroid-a, and leaves one raw material where it was, picked by the chances in `yields`, immune for a
-/// moment, see asteroids.rs. Whatever chance is left over leaves nothing. Must not be called during a step.
-#[allow(clippy::too_many_arguments)]
+/// Destroys an asteroid-a, and leaves metal or ice where it was, the next of the drops, see drops.rs, immune for a
+/// moment, see asteroids.rs. Must not be called during a step.
 pub(crate) fn break_asteroid_a(
     commands: &mut Commands,
     asset_server: &AssetServer,
     worlds: &mut PhysicsWorlds,
     id: WorldId,
     chunk: Entity,
-    yields: &[(RawMaterial, f32)],
 ) {
     // Two drills can break the same one in the same step
     let Some(body) = worlds.get(id).bodies.get(&chunk) else {
@@ -521,27 +516,12 @@ pub(crate) fn break_asteroid_a(
     commands.entity(chunk).despawn();
     commands.trigger(Burst { world: id, position: to_vec2(position), velocity: to_vec2(velocity), direction: Vec2::X, style: DEBRIS });
 
-    let Some(material) = roll_yield(yields) else {
-        return;
-    };
+    let material = next_drop();
     let spawned = spawn_prefab(commands, asset_server, worlds, id, material.path(), position, angle, material);
     if let Some(spawned) = spawned {
         worlds.get(id).bodies[&spawned].borrow_mut().set_linear_velocity(velocity);
-        if matches!(material, RawMaterial::Metal | RawMaterial::Ice) {
-            commands.trigger(Smoke { world: id, entity: spawned });
-        }
+        commands.trigger(Smoke { world: id, entity: spawned });
     }
-}
-
-fn roll_yield(yields: &[(RawMaterial, f32)]) -> Option<RawMaterial> {
-    let mut roll = fastrand::f32();
-    for &(material, chance) in yields {
-        if roll < chance {
-            return Some(material);
-        }
-        roll -= chance;
-    }
-    None
 }
 
 /// Pushes on what the player's drill is on, if it is running. Gives what it hit, where, and the direction it drills in.

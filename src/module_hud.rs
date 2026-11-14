@@ -5,6 +5,7 @@
 //! A ship makes power while one of its generators is active, oxidizing ice into fuel or burning fuel into charge, or
 //! while someone turns one of its handcranks. Anything tethered or docked counts, as the on-board batteries share
 //! their charge, so the lifeboat and the generator module light up together.
+//! The battery module shows the charge of its on-board battery on its hull, with the full size battery animation.
 //! Not here: the generator is in generator.rs, the handcrank in terminal.rs, and the on-board battery in interact.rs.
 
 use std::collections::HashSet;
@@ -12,7 +13,7 @@ use std::collections::HashSet;
 use bevy::prelude::*;
 
 use crate::{
-    battery_indicator::{EmptySeconds, Sheet},
+    battery_indicator::{self, EmptySeconds, Sheet},
     derelict::RoleArt,
     generator::Generator,
     interact::{BatteryCharge, Interactable, ON_BOARD_CAPACITY},
@@ -84,12 +85,22 @@ fn load_hud_art(mut commands: Commands, asset_server: Res<AssetServer>) {
     });
 }
 
-/// What makes power right now: the active generators, and the modules whose handcrank someone is turning
-fn power_makers(generators: &Query<(Entity, &Generator)>, screens: &Query<&TerminalScreen>) -> HashSet<Entity> {
+/// What makes power right now: the active generators, and the modules whose handcrank someone is turning, which are
+/// the modules the cranking astronauts are inside of
+fn power_makers(
+    generators: &Query<(Entity, &Generator)>,
+    screens: &Query<(&TerminalScreen, &InWorld)>,
+    portals: &Query<(&Interactable, &ChildOf)>,
+) -> HashSet<Entity> {
+    let cranked = screens.iter()
+        .filter(|(screen, _)| screen.handcranking())
+        .filter_map(|(_, in_world)| {
+            portals.iter().find(|(portal, _)| portal.leads_to() == Some(in_world.0)).map(|(_, parent)| parent.parent())
+        });
     generators.iter()
         .filter(|(_, generator)| generator.active())
         .map(|(module, _)| module)
-        .chain(screens.iter().filter_map(TerminalScreen::handcranked))
+        .chain(cranked)
         .collect()
 }
 
@@ -98,16 +109,58 @@ fn makes_power(worlds: &PhysicsWorlds, module: Entity, makers: &HashSet<Entity>)
     !makers.is_empty() && tethered_to(worlds, module).iter().any(|entity| makers.contains(entity))
 }
 
+/// The full size battery animation on the hull of the battery module, which shows the charge of its on-board battery as
+/// its battery panel inside does. A child of the module, with RoleArt, so it is hidden while the module is derelict.
+#[derive(Component)]
+pub(crate) struct HullBattery(EmptySeconds);
+
+impl HullBattery {
+    /// The battery of a derelict starts out empty, so it doesn't blink from the start
+    pub(crate) fn new() -> Self {
+        Self(EmptySeconds::blinked(battery_indicator::SHEET))
+    }
+}
+
+/// Steps the battery on each battery module's hull by the charge of its on-board battery, and blinks it when that runs
+/// empty, silently, as the battery panel inside blinks with a sound of its own
+fn show_hull_batteries(
+    time: Res<Time>,
+    modules: Query<&Children, With<ModuleRole>>,
+    portals: Query<&Interactable>,
+    batteries: Query<(&InWorld, &BatteryCharge)>,
+    mut hull_batteries: Query<(&mut HullBattery, &mut Sprite)>,
+) {
+    for children in &modules {
+        // The on-board battery is in the world the module's portal leads into
+        let inside: Vec<_> = children.iter().filter_map(|child| portals.get(child).ok()?.leads_to()).collect();
+        let Some(charge) = batteries.iter().find(|(in_world, _)| inside.contains(&in_world.0)).map(|(_, charge)| charge.0) else {
+            continue;
+        };
+        for child in children {
+            let Ok((mut hull_battery, mut sprite)) = hull_batteries.get_mut(*child) else {
+                continue;
+            };
+            let frame = hull_battery.0.frame(charge, ON_BOARD_CAPACITY, time.delta_secs(), None);
+            if let Some(atlas) = &mut sprite.texture_atlas
+                && atlas.index != frame
+            {
+                atlas.index = frame;
+            }
+        }
+    }
+}
+
 /// Lights the bolt that is the art of each generator module while its ship makes power
 fn light_generator_modules(
     art: Res<HudArt>,
     worlds: NonSend<PhysicsWorlds>,
     modules: Query<(Entity, &ModuleRole, &Children)>,
     generators: Query<(Entity, &Generator)>,
-    screens: Query<&TerminalScreen>,
+    screens: Query<(&TerminalScreen, &InWorld)>,
+    hatches: Query<(&Interactable, &ChildOf)>,
     mut role_art: Query<&mut Sprite, With<RoleArt>>,
 ) {
-    let makers = power_makers(&generators, &screens);
+    let makers = power_makers(&generators, &screens, &hatches);
     for (module, role, children) in &modules {
         if *role != ModuleRole::Generator {
             continue;
@@ -176,14 +229,15 @@ fn show_module_huds(
     worlds: NonSend<PhysicsWorlds>,
     mut modules: Query<(Entity, &mut HudParts, &Children)>,
     generators: Query<(Entity, &Generator)>,
-    screens: Query<&TerminalScreen>,
+    screens: Query<(&TerminalScreen, &InWorld)>,
+    hatches: Query<(&Interactable, &ChildOf)>,
     portals: Query<&Interactable>,
     batteries: Query<(&InWorld, &BatteryCharge)>,
     storages: Query<&RawStorage, Without<Player>>,
     mut bar_sprites: Query<(&mut Sprite, &mut Transform), With<Bar>>,
     mut sprites: Query<(&mut Sprite, &mut Visibility), Without<Bar>>,
 ) {
-    let makers = power_makers(&generators, &screens);
+    let makers = power_makers(&generators, &screens, &hatches);
     for (module, mut parts, children) in &mut modules {
         fill_bar_sprites(&parts.bars, ship_materials(&worlds, module, &storages), &mut bar_sprites);
 
@@ -217,6 +271,6 @@ pub(crate) struct ModuleHudPlugin;
 impl Plugin for ModuleHudPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, load_hud_art)
-            .add_systems(Update, ((add_module_huds, show_module_huds).chain(), light_generator_modules));
+            .add_systems(Update, ((add_module_huds, show_module_huds).chain(), light_generator_modules, show_hull_batteries));
     }
 }
