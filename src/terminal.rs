@@ -1538,7 +1538,7 @@ fn draw_handcrank(mut tui: Mut<Tui>, crank: &Crank, on_board: Option<u32>) {
             Constraint::Length(1),
             Constraint::Length(3),
         ]).areas(inside);
-        let text = if charge >= ON_BOARD_CAPACITY { "The on-board battery is full." } else { "Turn both sticks round!" };
+        let text = if charge >= ON_BOARD_CAPACITY { "Färdig-runkad (NNN)" } else { "Runka den där cranken nu Janne! Cleeeeep!" };
         frame.render_widget(Paragraph::new(text), text_area);
 
         let [left_area, right_area] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(dials_area);
