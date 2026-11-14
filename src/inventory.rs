@@ -1,7 +1,6 @@
 //! The cargo spots in modules hold equipment. Interacting with one shows what it holds on the player's minimap,
-//! where the player swaps what is in its hands with what is in a slot.
-
-use std::f32::consts::TAU;
+//! where the player swaps what is in its hands with what is in a slot. The cargo spot of a module that is still broken
+//! holds loot, which can be looked at but not taken until the module is repaired.
 
 use bevy::prelude::*;
 
@@ -10,15 +9,22 @@ use crate::{
     camera::MINIMAP_SIZE,
     interact,
     derelict::Derelict,
-    module_roles::StartingCircuits,
+    module_roles::NeedsRepair,
     effects::Gain,
-    physics::{CargoModule, InWorld, PhysicsWorlds, RawMaterial, spawn_prefab, to_b2, world_to_meters},
+    physics::{CargoModule, InWorld, RawMaterial, WorldId, world_to_meters},
     player::{Equipment, Player, PlayerParts},
     storage::RawStorage,
 };
 
-// Starting circuits in an inside without a cargo spot float this close to its middle, in meters
-const FLOATING_CIRCUITS_RADIUS: f32 = 0.6;
+// The loot in the cargo spot of a broken module, see roll_loot: how many electronic circuits, and how many pieces of
+// equipment, of these kinds. The circuits are enough for the difficult modules' repairs, which have no cargo spots.
+const LOOT_CIRCUITS: std::ops::RangeInclusive<usize> = 2..=4;
+const LOOT_EQUIPMENT: std::ops::RangeInclusive<usize> = 1..=3;
+const LOOT_KINDS: [Equipment; 3] = [Equipment::AutoRifle, Equipment::Drill, Equipment::Claw];
+// How much more charge it takes to repair a module for each item of loot in it, see NeedsRepair
+const LOOT_POWER: u32 = 5;
+// Shown when something is taken from or put into the cargo spot of a module that is still broken
+const LOCKED: &str = "Locked until the module is repaired";
 
 const GRID_SPRITE: &str = "4x/inventory-ui.png";
 const SELECTED_SPRITE: &str = "4x/inventory-ui-selected.png";
@@ -189,59 +195,56 @@ fn load_item_sprites(mut commands: Commands, asset_server: Res<AssetServer>) {
     });
 }
 
+/// The loot of a broken module: LOOT_CIRCUITS electronic circuits, and LOOT_EQUIPMENT pieces of equipment, each
+/// one of LOOT_KINDS, all at random
+fn roll_loot() -> Vec<Item> {
+    let circuits = fastrand::usize(LOOT_CIRCUITS);
+    let equipment = fastrand::usize(LOOT_EQUIPMENT);
+    std::iter::repeat_n(Item::ElectronicCircuit, circuits)
+        .chain((0..equipment).map(|_| Item::Equipment(LOOT_KINDS[fastrand::usize(..LOOT_KINDS.len())])))
+        .collect()
+}
+
 /// The starting cargo module, the lifeboat, has two drills, two handheld claws and two auto rifles in one of its cargo
-/// spots, and each cargo module with StartingCircuits has that many electronic circuits in its first cargo spot. One
-/// whose inside has no cargo spot, as the silo, has them floating about the middle of its inside instead.
+/// spots. Each broken module with a cargo spot inside has loot there, see roll_loot, locked until it is repaired, see
+/// use_inventories. The more loot it has, the more power it takes to repair it, LOOT_POWER for each.
 /// In sandbox mode the starting cargo module has the equipment in one, and an electronic circuit and an asteroid chunk
 /// in the next.
 /// Modules built later start out empty. After Startup, so the cargo spots of the modules spawned with deep space
 /// are there.
 fn stock_starting_cargo(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    mut worlds: NonSendMut<PhysicsWorlds>,
     sandbox: Res<Sandbox>,
-    modules: Query<(&Children, Has<Derelict>, Option<&StartingCircuits>), With<CargoModule>>,
+    mut modules: Query<(&Children, Has<Derelict>, Option<&mut NeedsRepair>), With<CargoModule>>,
     portals: Query<&interact::Interactable>,
     mut cargos: Query<(Entity, &InWorld, &mut CargoInventory)>,
 ) {
-    // The insides of the cargo modules that aren't derelict, and of the ones with circuits, with how many
-    let (mut insides, mut circuits) = (Vec::new(), Vec::new());
-    for (children, derelict, starting_circuits) in &modules {
-        let inside: Vec<_> = children.iter().filter_map(|child| portals.get(child).ok()?.leads_to()).collect();
-        if let Some(StartingCircuits(count)) = starting_circuits {
-            circuits.extend(inside.iter().map(|id| (*id, *count)));
-        }
-        if !derelict {
-            insides.extend(inside);
-        }
-    }
-
     let mut cargos: Vec<_> = cargos.iter_mut().collect();
     cargos.sort_by_key(|(entity, ..)| *entity);
-    let mut starting = Vec::new();
-    for (_, in_world, mut inventory) in cargos {
-        // The first cargo spot of each module with circuits gets them all
-        if let Some(index) = circuits.iter().position(|(id, _)| *id == in_world.0) {
-            let (_, count) = circuits.remove(index);
-            for slot in inventory.0.iter_mut().take(count) {
-                *slot = Some(Item::ElectronicCircuit);
-            }
-        } else if insides.contains(&in_world.0) {
-            starting.push(inventory);
+    // The insides of the cargo modules that aren't derelict
+    let mut insides = Vec::new();
+    for (children, derelict, needs_repair) in &mut modules {
+        let inside: Vec<_> = children.iter().filter_map(|child| portals.get(child).ok()?.leads_to()).collect();
+        if !derelict {
+            insides.extend(inside.iter().copied());
         }
-    }
-    // Some insides have no cargo spot, see ModuleRole::inside, so they float about in the middle of it
-    for (id, count) in circuits {
-        let Some(middle) = worlds.get(id).backdrop.as_ref().map(|backdrop| backdrop.center) else {
-            warn!("{count} electronic circuits have nowhere to start, as their module's inside has no cargo spot or backdrop");
+        // The loot of a broken one goes into the first cargo spot inside it, if it has one
+        let Some(mut needs_repair) = needs_repair else {
             continue;
         };
-        for _ in 0..count {
-            let offset = Vec2::from_angle(fastrand::f32() * TAU) * fastrand::f32() * FLOATING_CIRCUITS_RADIUS;
-            let (at, angle) = (to_b2(middle + offset), fastrand::f32() * TAU);
-            let circuit = RawMaterial::ElectronicCircuit;
-            spawn_prefab(&mut commands, &asset_server, &mut worlds, id, circuit.path(), at, angle, circuit);
+        let Some((.., hold)) = cargos.iter_mut().find(|(_, in_world, _)| inside.contains(&in_world.0)) else {
+            continue;
+        };
+        let loot = roll_loot();
+        for (slot, item) in hold.0.iter_mut().zip(&loot) {
+            *slot = Some(*item);
+        }
+        needs_repair.power += LOOT_POWER * loot.len() as u32;
+    }
+
+    let mut starting = Vec::new();
+    for (_, in_world, inventory) in cargos {
+        if insides.contains(&in_world.0) {
+            starting.push(inventory);
         }
     }
 
@@ -347,23 +350,32 @@ fn add_inventory_uis(
     }
 }
 
+/// The cargo spot in the world `inside` is in a module that is still broken, so it can be looked into, but nothing can
+/// be taken from it or put into it, see NeedsRepair
+fn locked(inside: WorldId, hatches: &Query<(&interact::Interactable, &ChildOf)>, broken: &Query<(), With<NeedsRepair>>) -> bool {
+    hatches.iter().any(|(hatch, parent)| hatch.leads_to() == Some(inside) && broken.contains(parent.parent()))
+}
+
 /// The D-pad moves the selection, wrapping round at the edges of the grid. South (A / cross) picks up the equipment
 /// in the selected slot, or puts down what is in the player's hands in an empty slot, and East (B / circle) closes
-/// the inventory.
+/// the inventory. In a module that is still broken South only says it is locked.
 fn use_inventories(
     mut commands: Commands,
     mut players: Query<(&ControllerInput, &mut InventoryScreen, &InWorld, &Transform, &mut Player, &mut RawStorage)>,
-    mut cargos: Query<&mut CargoInventory>,
+    mut cargos: Query<(&mut CargoInventory, &InWorld), Without<InventoryScreen>>,
+    hatches: Query<(&interact::Interactable, &ChildOf)>,
+    broken: Query<(), With<NeedsRepair>>,
     mut picked_up: MessageWriter<PickedUp>,
 ) {
     for (controller_input, mut screen, in_world, transform, mut player, mut carried) in &mut players {
         let Some(cargo) = screen.cargo else {
             continue;
         };
-        let Ok(mut inventory) = cargos.get_mut(cargo) else {
+        let Ok((mut inventory, cargo_world)) = cargos.get_mut(cargo) else {
             screen.cargo = None;
             continue;
         };
+        let locked = locked(cargo_world.0, &hatches, &broken);
 
         if controller_input.menu_move != IVec2::ZERO {
             let column = (screen.selected % COLUMNS) as i32 + controller_input.menu_move.x;
@@ -375,9 +387,11 @@ fn use_inventories(
         let slot = &mut inventory.0[screen.selected];
         // Only equipment can be held, other items stay where they are
         let holdable = matches!(slot, None | Some(Item::Equipment(_)));
+        if controller_input.menu_select && locked {
+            screen.message = Some(LOCKED);
         // With the claw in the hands, an electronic circuit goes into what the player carries, if there is room.
         // The panel stays open, so the player can take the next one. Otherwise it says why it can't be taken.
-        if controller_input.menu_select && *slot == Some(Item::ElectronicCircuit) {
+        } else if controller_input.menu_select && *slot == Some(Item::ElectronicCircuit) {
             screen.message = if player.in_hands != Some(Equipment::Claw) {
                 Some(NEEDS_CLAW)
             } else if carried.add(RawMaterial::ElectronicCircuit) {
@@ -417,9 +431,12 @@ fn shown(show: bool) -> Visibility {
 }
 
 /// Only written when they differ, so the ui is not laid out again every frame
+#[allow(clippy::too_many_arguments)]
 fn draw_inventories(
     players: Query<(&InventoryScreen, &InventoryUi, &Player)>,
-    cargos: Query<&CargoInventory>,
+    cargos: Query<(&CargoInventory, &InWorld)>,
+    hatches: Query<(&interact::Interactable, &ChildOf)>,
+    broken: Query<(), With<NeedsRepair>>,
     sprites: Res<ItemSprites>,
     mut visibilities: Query<&mut Visibility>,
     mut images: Query<&mut ImageNode>,
@@ -431,9 +448,10 @@ fn draw_inventories(
         if let Ok(mut visibility) = visibilities.get_mut(ui.root) {
             visibility.set_if_neq(shown(inventory.is_some()));
         }
-        let Some(inventory) = inventory else {
+        let Some((inventory, cargo_world)) = inventory else {
             continue;
         };
+        let locked = locked(cargo_world.0, &hatches, &broken);
 
         for (item, slot) in ui.items.iter().zip(inventory.0) {
             let sprite = slot.map(|item| sprites.of(item));
@@ -455,9 +473,11 @@ fn draw_inventories(
             node.top = square.top;
         }
 
-        // An empty slot tells what swapping would put in it
+        // An empty slot tells what swapping would put in it, and anything in a broken module that it is locked
         let name = match (inventory.0[screen.selected], player.in_hands) {
             _ if let Some(message) = screen.message => message.to_owned(),
+            (Some(item), _) if locked => format!("{} (locked)", item_name(item)),
+            (_, _) if locked => "Empty (locked)".to_owned(),
             (Some(item), _) => item_name(item).to_owned(),
             (None, Some(in_hands)) => format!("Empty (place {})", equipment_name(in_hands)),
             (None, None) => "Empty".to_owned(),

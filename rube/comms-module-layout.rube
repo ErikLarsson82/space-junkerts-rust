@@ -63,10 +63,10 @@
     },
     
     {
-      "class" : "fixture",
-      "displayName" : "battery",
-      "name" : "battery",
-      "type" : "int"
+      "class" : "body",
+      "displayName" : "portal_to",
+      "name" : "portal_to",
+      "type" : "string"
     },
     
     {
@@ -77,10 +77,10 @@
     },
     
     {
-      "class" : "body",
-      "displayName" : "portal_to",
-      "name" : "portal_to",
-      "type" : "string"
+      "class" : "fixture",
+      "displayName" : "battery",
+      "name" : "battery",
+      "type" : "int"
     }
   ],
   "metaworld" : 
@@ -336,6 +336,34 @@
         "awake" : true,
         "fixture" : 
         [
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
+                "bool" : true,
+                "name" : "cargo"
+              }
+            ],
+            "density" : 1,
+            "friction" : 0.2,
+            "id" : 3,
+            "name" : "cargo_fixture",
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.2619006335735321,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ 0.2051539421081543 ],
+              "y" : [ -3.051616191864014 ]
+            }
+          },
           
           {
             "customProperties" : 

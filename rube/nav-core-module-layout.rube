@@ -342,6 +342,34 @@
             [
               
               {
+                "bool" : true,
+                "name" : "cargo"
+              }
+            ],
+            "density" : 1,
+            "friction" : 0.2,
+            "id" : 4,
+            "name" : "cargo_fixture",
+            "shapes" : 
+            [
+              
+              {
+                "radius" : 0.2619006335735321,
+                "type" : "circle"
+              }
+            ],
+            "vertices" : 
+            {
+              "x" : [ 3.139517545700073 ],
+              "y" : [ -0.2380498200654984 ]
+            }
+          },
+          
+          {
+            "customProperties" : 
+            [
+              
+              {
                 "name" : "portal_to",
                 "string" : "deep-space"
               }

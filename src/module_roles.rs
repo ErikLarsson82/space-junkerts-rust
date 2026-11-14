@@ -5,7 +5,7 @@
 //! Every role but the lifeboat starts out broken, see NeedsRepair, and gives nothing until it is repaired at its own
 //! terminal. The ones the world file marks derelict are derelict too: the players power one up to reach its terminal,
 //! repair it, and only then is it theirs, with its lights on and its terminal online, see derelict.rs.
-//! The easy and difficult ones start with a few electronic circuits in their cargo spot, see starting_circuits.
+//! The ones with a cargo spot inside start with loot there, locked until they are repaired, see inventory.rs.
 //! The world file has three kinds of spawn points for them: spawn_cargo_module_lifeboat, and
 //! spawn_cargo_module_easy and spawn_cargo_module_difficult, which each get a role picked at random from EASY or
 //! DIFFICULT, never the same role twice, see assign_roles.
@@ -182,20 +182,6 @@ impl Capabilities {
 pub(crate) struct NeedsRepair {
     pub(crate) cost: &'static [(RawMaterial, u32)],
     pub(crate) power: u32,
-}
-
-/// How many electronic circuits a cargo module starts with in its cargo spot, see inventory.rs
-#[derive(Component)]
-pub(crate) struct StartingCircuits(pub(crate) usize);
-
-/// How many electronic circuits the cargo module at a spawn point starts with: 0 to 3 at an easy one, and 2 or 4 at
-/// a difficult one, at random
-pub(crate) fn starting_circuits(spawn: &str) -> usize {
-    match spawn {
-        "spawn_cargo_module_easy" => fastrand::usize(0..=3),
-        "spawn_cargo_module_difficult" => if fastrand::bool() { 2 } else { 4 },
-        _ => 0,
-    }
 }
 
 /// A role for each of `spawns`, the names of the spawn points of a world, for the ones that are a cargo module with a

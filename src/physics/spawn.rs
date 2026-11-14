@@ -6,7 +6,7 @@ use box2d_rs::b2_math::B2vec2;
 use crate::{
     derelict::{Derelict, ModuleArt, RoleArt},
     drill_station::{DrillStation, REPAIR_COST, REPAIR_POWER},
-    module_roles::{ModuleRole, NeedsRepair, StartingCircuits, assign_roles, starting_circuits},
+    module_roles::{ModuleRole, NeedsRepair, assign_roles},
     spacecraft::SpacecraftPart,
     generator::Generator,
     Sandbox,
@@ -332,14 +332,8 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
         let Spawn { position, angle, derelict, .. } = spawn;
         if let Some(role) = role {
             let spawned = spawn_role_module(commands, asset_server, worlds, id, position, angle, role);
-            if let Some(entity) = spawned {
-                let circuits = starting_circuits(&spawn.name);
-                if circuits > 0 {
-                    commands.entity(entity).insert(StartingCircuits(circuits));
-                }
-                if derelict {
-                    commands.entity(entity).insert(Derelict);
-                }
+            if derelict && let Some(entity) = spawned {
+                commands.entity(entity).insert(Derelict);
             }
             continue;
         }

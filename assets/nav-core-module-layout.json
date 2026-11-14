@@ -17,6 +17,29 @@
 					{
 						"center" : 
 						{
+							"x" : 3.139517545700073,
+							"y" : -0.2380498200654984
+						},
+						"radius" : 0.2619006335735321
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"bool" : true,
+							"name" : "cargo"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "cargo_fixture"
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
 							"x" : 1.662141799926758,
 							"y" : -0.8938852548599243
 						},
