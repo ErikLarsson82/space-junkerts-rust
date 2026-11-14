@@ -2,7 +2,7 @@
 //! asteroid every DRILL_SECONDS_PER_CHUNK, just like an astronaut's drill, out of each of its asteroid chutes and
 //! away from the middle of the station, and plays its drilling animation over its drill. Mostly asteroid-b, see
 //! STATION_ODDS. While it drills it drains the battery it runs on, as much as the drill module of a ship does.
-//! It starts out broken, and has to be repaired with REPAIR_METAL before it can be switched on.
+//! It starts out broken, and has to be repaired with REPAIR_COST before it can be switched on.
 //! Not here: it is repaired and switched on and off in its terminal, see terminal.rs.
 
 use bevy::prelude::*;
@@ -11,7 +11,8 @@ use crate::{
     FreePower,
     asteroids::{STATION_ODDS, roll_kind, spawn_asteroid},
     interact::BatteryCharge,
-    physics::{self, DRILL_STATION_PATH, InWorld, PhysicsWorlds, asteroid_chutes, to_b2, to_vec2},
+    module_roles::NeedsRepair,
+    physics::{self, DRILL_STATION_PATH, InWorld, PhysicsWorlds, RawMaterial, asteroid_chutes, to_b2, to_vec2},
     player::Player,
     power::{Powered, RunsOn, drain_for_use},
     ship_drill::DRAIN_PER_SECOND,
@@ -29,14 +30,13 @@ const ANIMATION_OFFSET: Vec2 = Vec2::new(0., -36.);
 // How fast a new asteroid leaves its chute, away from the middle of the station, in m/s
 const CHUTE_SPEED: f32 = 0.5;
 
-/// How much metal it takes to repair a drill station, taken from what the astronaut carries
-pub(crate) const REPAIR_METAL: u32 = 5;
+/// What it takes to repair a drill station, taken from what the astronaut carries, see NeedsRepair
+pub(crate) const REPAIR_COST: [(RawMaterial, u32); 1] = [(RawMaterial::Metal, 5)];
 
-/// A drill station, which drills while it is `on` and Powered. It starts out broken, and can only be switched on
-/// once it is `repaired`, at its terminal.
+/// A drill station, which drills while it is `on` and Powered. It starts out broken, see NeedsRepair, and can only be
+/// switched on once it is repaired, at its terminal.
 #[derive(Component, Default)]
 pub(crate) struct DrillStation {
-    pub(crate) repaired: bool,
     pub(crate) on: bool,
     /// How long it has drilled since it last broke off an asteroid
     seconds: f32,
@@ -87,12 +87,12 @@ fn drill_with_stations(
     assets: Res<DrillStationAssets>,
     free: Res<FreePower>,
     mut worlds: NonSendMut<PhysicsWorlds>,
-    mut stations: Query<(Entity, &InWorld, &mut DrillStation, Has<Powered>, Option<&RunsOn>)>,
+    mut stations: Query<(Entity, &InWorld, &mut DrillStation, Has<Powered>, Has<NeedsRepair>, Option<&RunsOn>)>,
     mut batteries: Query<&mut BatteryCharge>,
     mut players: Query<&mut Player>,
 ) {
-    for (entity, in_world, mut station, powered, runs_on) in &mut stations {
-        let drilling = station.repaired && station.on && powered;
+    for (entity, in_world, mut station, powered, broken, runs_on) in &mut stations {
+        let drilling = !broken && station.on && powered;
         match (drilling, station.animation) {
             (true, None) => {
                 let animation = commands.spawn((

@@ -35,7 +35,7 @@ use crate::{
     storage::RawStorage,
 };
 
-const COCKPIT_MODULE_PATH: &str = "assets/cockpit-module.json";
+pub(crate) const COCKPIT_MODULE_PATH: &str = "assets/cockpit-module.json";
 const ENGINE_MODULE_PATH: &str = "assets/engine-module.json";
 pub(crate) const DRILL_MODULE_PATH: &str = "assets/drill-module.json";
 // A blueprint is drawn with the art of a placed schematic, stretched to the size of the part

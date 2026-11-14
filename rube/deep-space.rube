@@ -301,7 +301,7 @@
         "awake" : true,
         "id" : 8,
         "linearVelocity" : 0,
-        "name" : "spawn_cargo_module",
+        "name" : "spawn_cargo_module_lifeboat",
         "position" : 
         {
           "x" : 7.317723751068115,
@@ -311,7 +311,7 @@
       },
       
       {
-        "angle" : 0,
+        "angle" : -0.2016314417123795,
         "angularVelocity" : 0,
         "awake" : true,
         "customProperties" : 
@@ -324,7 +324,7 @@
         ],
         "id" : 9,
         "linearVelocity" : 0,
-        "name" : "spawn_cargo_module",
+        "name" : "spawn_cargo_module_easy",
         "position" : 
         {
           "x" : 5.35165262222290,
@@ -370,7 +370,7 @@
         ],
         "id" : 11,
         "linearVelocity" : 0,
-        "name" : "spawn_cargo_module",
+        "name" : "spawn_cargo_module_difficult",
         "position" : 
         {
           "x" : 13.94602680206299,
@@ -531,7 +531,7 @@
         ],
         "id" : 18,
         "linearVelocity" : 0,
-        "name" : "spawn_cargo_module",
+        "name" : "spawn_cargo_module_difficult",
         "position" : 
         {
           "x" : 19.26361465454102,
@@ -692,7 +692,7 @@
         ],
         "id" : 25,
         "linearVelocity" : 0,
-        "name" : "spawn_cargo_module",
+        "name" : "spawn_cargo_module_difficult",
         "position" : 
         {
           "x" : 22.85901641845703,
@@ -1019,6 +1019,82 @@
         {
           "x" : 21.36364746093750,
           "y" : -14.17479515075684
+        },
+        "type" : "static"
+      },
+      
+      {
+        "angle" : 0.1877265274524689,
+        "angularVelocity" : 0,
+        "awake" : true,
+        "customProperties" : 
+        [
+          
+          {
+            "bool" : true,
+            "name" : "derelict"
+          }
+        ],
+        "id" : 40,
+        "linearVelocity" : 0,
+        "name" : "spawn_cargo_module_easy",
+        "position" : 
+        {
+          "x" : 1.117702007293701,
+          "y" : -1.041914939880371
+        },
+        "type" : "static"
+      },
+      
+      {
+        "angle" : 0.8391445875167847,
+        "angularVelocity" : 0,
+        "awake" : true,
+        "id" : 41,
+        "linearVelocity" : 0,
+        "name" : "spawn_claw_module",
+        "position" : 
+        {
+          "x" : 10.36455917358398,
+          "y" : -15.68971729278564
+        },
+        "type" : "static"
+      },
+      
+      {
+        "angle" : -2.856516838073730,
+        "angularVelocity" : 0,
+        "awake" : true,
+        "id" : 42,
+        "linearVelocity" : 0,
+        "name" : "spawn_cockpit_module",
+        "position" : 
+        {
+          "x" : 13.49475097656250,
+          "y" : -15.54599571228027
+        },
+        "type" : "static"
+      },
+      
+      {
+        "angle" : 0.5933753848075867,
+        "angularVelocity" : 0,
+        "awake" : true,
+        "customProperties" : 
+        [
+          
+          {
+            "bool" : true,
+            "name" : "derelict"
+          }
+        ],
+        "id" : 43,
+        "linearVelocity" : 0,
+        "name" : "spawn_cargo_module_easy",
+        "position" : 
+        {
+          "x" : 22.59213829040527,
+          "y" : -6.759040355682373
         },
         "type" : "static"
       }

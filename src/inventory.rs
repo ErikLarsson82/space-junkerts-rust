@@ -1,6 +1,8 @@
 //! The cargo spots in modules hold equipment. Interacting with one shows what it holds on the player's minimap,
 //! where the player swaps what is in its hands with what is in a slot.
 
+use std::f32::consts::TAU;
+
 use bevy::prelude::*;
 
 use crate::{
@@ -8,11 +10,15 @@ use crate::{
     camera::MINIMAP_SIZE,
     interact,
     derelict::Derelict,
+    module_roles::StartingCircuits,
     effects::Gain,
-    physics::{CargoModule, InWorld, RawMaterial, world_to_meters},
+    physics::{CargoModule, InWorld, PhysicsWorlds, RawMaterial, spawn_prefab, to_b2, world_to_meters},
     player::{Equipment, Player, PlayerParts},
     storage::RawStorage,
 };
+
+// Starting circuits in an inside without a cargo spot float this close to its middle, in meters
+const FLOATING_CIRCUITS_RADIUS: f32 = 0.6;
 
 const GRID_SPRITE: &str = "4x/inventory-ui.png";
 const SELECTED_SPRITE: &str = "4x/inventory-ui-selected.png";
@@ -183,43 +189,60 @@ fn load_item_sprites(mut commands: Commands, asset_server: Res<AssetServer>) {
     });
 }
 
-/// The starting cargo module has two drills, two handheld claws and an auto rifle in one of its cargo spots, and the derelict cargo module
-/// has four electronic circuits.
+/// The starting cargo module, the lifeboat, has two drills, two handheld claws and two auto rifles in one of its cargo
+/// spots, and each cargo module with StartingCircuits has that many electronic circuits in its first cargo spot. One
+/// whose inside has no cargo spot, as the silo, has them floating about the middle of its inside instead.
 /// In sandbox mode the starting cargo module has the equipment in one, and an electronic circuit and an asteroid chunk
 /// in the next.
 /// Modules built later start out empty. After Startup, so the cargo spots of the modules spawned with deep space
 /// are there.
 fn stock_starting_cargo(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut worlds: NonSendMut<PhysicsWorlds>,
     sandbox: Res<Sandbox>,
-    modules: Query<(&Children, Has<Derelict>), With<CargoModule>>,
+    modules: Query<(&Children, Has<Derelict>, Option<&StartingCircuits>), With<CargoModule>>,
     portals: Query<&interact::Interactable>,
     mut cargos: Query<(Entity, &InWorld, &mut CargoInventory)>,
 ) {
-    // The insides of the cargo modules, by whether the module is derelict
-    let (mut derelict_insides, mut insides) = (Vec::new(), Vec::new());
-    for (children, derelict) in &modules {
-        let inside = children.iter().filter_map(|child| portals.get(child).ok()?.leads_to());
-        if derelict { derelict_insides.extend(inside) } else { insides.extend(inside) }
+    // The insides of the cargo modules that aren't derelict, and of the ones with circuits, with how many
+    let (mut insides, mut circuits) = (Vec::new(), Vec::new());
+    for (children, derelict, starting_circuits) in &modules {
+        let inside: Vec<_> = children.iter().filter_map(|child| portals.get(child).ok()?.leads_to()).collect();
+        if let Some(StartingCircuits(count)) = starting_circuits {
+            circuits.extend(inside.iter().map(|id| (*id, *count)));
+        }
+        if !derelict {
+            insides.extend(inside);
+        }
     }
 
     let mut cargos: Vec<_> = cargos.iter_mut().collect();
     cargos.sort_by_key(|(entity, ..)| *entity);
-    let (mut starting, mut derelict) = (Vec::new(), Vec::new());
-    for (_, in_world, inventory) in cargos {
-        if derelict_insides.contains(&in_world.0) {
-            derelict.push(inventory);
+    let mut starting = Vec::new();
+    for (_, in_world, mut inventory) in cargos {
+        // The first cargo spot of each module with circuits gets them all
+        if let Some(index) = circuits.iter().position(|(id, _)| *id == in_world.0) {
+            let (_, count) = circuits.remove(index);
+            for slot in inventory.0.iter_mut().take(count) {
+                *slot = Some(Item::ElectronicCircuit);
+            }
         } else if insides.contains(&in_world.0) {
             starting.push(inventory);
         }
     }
-
-    match derelict.first_mut() {
-        Some(hold) => {
-            for slot in hold.0.iter_mut().take(4) {
-                *slot = Some(Item::ElectronicCircuit);
-            }
+    // Some insides have no cargo spot, see ModuleRole::inside, so they float about in the middle of it
+    for (id, count) in circuits {
+        let Some(middle) = worlds.get(id).backdrop.as_ref().map(|backdrop| backdrop.center) else {
+            warn!("{count} electronic circuits have nowhere to start, as their module's inside has no cargo spot or backdrop");
+            continue;
+        };
+        for _ in 0..count {
+            let offset = Vec2::from_angle(fastrand::f32() * TAU) * fastrand::f32() * FLOATING_CIRCUITS_RADIUS;
+            let (at, angle) = (to_b2(middle + offset), fastrand::f32() * TAU);
+            let circuit = RawMaterial::ElectronicCircuit;
+            spawn_prefab(&mut commands, &asset_server, &mut worlds, id, circuit.path(), at, angle, circuit);
         }
-        None => warn!("There is no derelict cargo spot to put the electronic circuits in"),
     }
 
     let mut cargos = starting.into_iter();

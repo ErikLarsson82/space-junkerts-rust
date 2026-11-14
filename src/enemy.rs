@@ -17,7 +17,7 @@ use crate::{
     inventory::CargoInventory,
     particles::{Burst, EXHAUST, WRECKAGE, exhaust},
     physics::{
-        self, CARGO_MODULE_PATH, CargoModule, InWorld, PhysicsWorlds, UserData, WorldId, spawn_prefab, to_b2, to_vec2,
+        self, CARGO_MODULE_PATH, InWorld, PhysicsWorlds, UserData, WorldId, plain_cargo_module, spawn_prefab, to_b2, to_vec2,
         turret_nozzles,
     },
     player::Player,
@@ -292,7 +292,7 @@ fn damage_enemy_ships(
         let (position, velocity) = (to_vec2(position), to_vec2(velocity));
         commands.trigger(Burst { world: id, position, velocity, direction: Vec2::X, style: WRECKAGE });
         let (position, velocity) = (to_b2(position), to_b2(velocity));
-        let wreck = spawn_prefab(&mut commands, &asset_server, &mut worlds, id, CARGO_MODULE_PATH, position, angle, CargoModule);
+        let wreck = spawn_prefab(&mut commands, &asset_server, &mut worlds, id, CARGO_MODULE_PATH, position, angle, plain_cargo_module());
         if let Some(wreck) = wreck {
             commands.entity(wreck).insert((Derelict, Wreck));
             worlds.get(id).bodies[&wreck].borrow_mut().set_linear_velocity(velocity);

@@ -4,12 +4,14 @@ use bevy::prelude::*;
 use box2d_rs::b2_math::B2vec2;
 
 use crate::{
-    derelict::{Derelict, ModuleArt},
-    drill_station::DrillStation,
+    derelict::{Derelict, ModuleArt, RoleArt},
+    drill_station::{DrillStation, REPAIR_COST},
+    module_roles::{ModuleRole, NeedsRepair, StartingCircuits, assign_roles, starting_circuits},
+    spacecraft::SpacecraftPart,
     generator::Generator,
     Sandbox,
     power::{UsesPower, spawn_power_indicator},
-    ship_modules::{ExtensionPorts, Prebuilt, ShipModuleType, Side},
+    ship_modules::{COCKPIT_MODULE_PATH, ExtensionPorts, Prebuilt, ShipModuleType, ShipPart, Side},
     claw::{CLAW_MODULE_PATH, ClawModule},
     interact::{self, Action},
     junk::{JUNK_A_PATH, Junk},
@@ -55,8 +57,9 @@ const START_ASTEROID_A_OFFSETS: [Vec2; 5] = [
     Vec2::new(1.5, -2.3),
     Vec2::new(2.5, -2.3),
 ];
-// Where the claw module is at the start, from the player spawn point, in meters. To the left of the players.
-const START_CLAW_MODULE_OFFSET: Vec2 = Vec2::new(-1.5, -0.3);
+// The art of a cargo module's role is drawn over its hull, behind its power indicator and docking ports at 0.1 and
+// its hatch at 0.5, as the hull HUD is
+const ROLE_ART_Z: f32 = 0.05;
 // In sandbox mode a second cargo module floats this far from the first, relative to it, in meters: north of it, with
 // its south port a little off the first one's north port, so the two can be nudged together and docked
 const SECOND_CARGO_MODULE_OFFSET: Vec2 = Vec2::new(0.1, 1.4);
@@ -108,9 +111,11 @@ pub(crate) struct Asteroid;
 #[require(UsesPower)]
 pub(crate) struct ShipAlpha;
 
-/// A ship module that stores raw materials
+/// A ship module that stores raw materials. One with a ModuleRole stores as much as its role does, and only the
+/// generator module of the roles has a Generator, see module_roles.rs. One without a role has one, see
+/// plain_cargo_module.
 #[derive(Component)]
-#[require(RawStorage = RawStorage::new(CARGO_MODULE_CAPACITY), UsesPower, Generator)]
+#[require(RawStorage = RawStorage::new(CARGO_MODULE_CAPACITY), UsesPower)]
 pub(crate) struct CargoModule;
 
 /// A bare frame with docking ports for other ship modules on both its long sides. It has no inside, storage or power
@@ -179,16 +184,16 @@ fn spawn_deep_space(
     mut worlds: NonSendMut<PhysicsWorlds>,
     sandbox: Res<Sandbox>,
 ) {
-    // The one that isn't derelict, looked up before spawn_world takes the spawns
+    // The lifeboat, looked up before spawn_world takes the spawns
     let first_cargo_module = worlds.get(WorldId::DEEP_SPACE).spawns.iter()
-        .find(|spawn| spawn.name == "spawn_cargo_module" && !spawn.derelict)
+        .find(|spawn| spawn.name == "spawn_cargo_module_lifeboat")
         .map(|spawn| (spawn.position, spawn.angle));
     spawn_world(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE);
 
-    // A second cargo module to dock to the first, see ship_modules.rs
+    // A second cargo module to dock to the lifeboat, see ship_modules.rs. One without a role, which can do everything.
     if sandbox.0 && let Some((position, angle)) = first_cargo_module {
         let at = position + to_b2(Vec2::from_angle(angle).rotate(SECOND_CARGO_MODULE_OFFSET));
-        spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CARGO_MODULE_PATH, at, angle, CargoModule);
+        spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CARGO_MODULE_PATH, at, angle, plain_cargo_module());
     }
     // In sandbox mode, one of everything to try out around the players
     if sandbox.0 && let Some((position, _)) = worlds.get(WorldId::DEEP_SPACE).player_spawn {
@@ -208,11 +213,55 @@ fn spawn_deep_space(
             spawn_ship(&mut commands, &asset_server, &mut worlds, position + to_b2(offset), build);
         }
     }
-    // The claw module is there in every mode
-    if let Some((position, _)) = worlds.get(WorldId::DEEP_SPACE).player_spawn {
-        let at = position + to_b2(START_CLAW_MODULE_OFFSET);
-        spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CLAW_MODULE_PATH, at, 0., ClawModule::default());
+}
+
+/// A cargo module without a role, which can do everything, as the ones the sandbox ships are built on. See
+/// module_roles.rs.
+pub(crate) fn plain_cargo_module() -> impl Bundle {
+    (CargoModule, Generator::default())
+}
+
+/// Spawns a cargo module with a role, without ports on its east and west sides, as the cargo modules of the world file
+/// have. It stores as much as its role does, has the inside and the art of its role, and is broken if its role needs
+/// repairs. The lifeboat has the handcrank and the hull HUD. See module_roles.rs.
+#[allow(clippy::too_many_arguments)]
+fn spawn_role_module(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    worlds: &mut PhysicsWorlds,
+    id: WorldId,
+    position: B2vec2,
+    angle: f32,
+    role: ModuleRole,
+) -> Option<Entity> {
+    let left_out = &STARTING_CARGO_LEFT_OUT;
+    let marker = (CargoModule, role, RawStorage::new(role.storage_capacity()));
+    let inside = Some(role.inside());
+    let module =
+        spawn_prefab_with(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, 1., left_out, inside, marker)?;
+    let mut entity = commands.entity(module);
+    match role {
+        ModuleRole::Lifeboat => {
+            entity.insert((Handcrank, ModuleHud));
+        }
+        ModuleRole::Generator => {
+            entity.insert(Generator::default());
+        }
+        _ => {}
     }
+    if let Some(cost) = role.repair_cost() {
+        entity.insert(NeedsRepair(cost));
+    }
+    if let Some(art) = role.art() {
+        let overlay = commands.spawn((
+            RoleArt,
+            Sprite::from_image(asset_server.load(art)),
+            Transform::from_xyz(0., 0., ROLE_ART_Z),
+            id.render_layers(),
+        )).id();
+        commands.entity(module).add_child(overlay);
+    }
+    Some(module)
 }
 
 /// Spawns a ship in deep space at `at`, upright: a cargo module with the modules of `build` built on its ports right
@@ -228,7 +277,7 @@ pub(crate) fn spawn_ship(
     for _ in 0..ice {
         storage.add(RawMaterial::Ice);
     }
-    let ship = (CargoModule, storage, Prebuilt(modules.to_vec()));
+    let ship = (plain_cargo_module(), storage, Prebuilt(modules.to_vec()));
     spawn_prefab(commands, asset_server, worlds, WorldId::DEEP_SPACE, CARGO_MODULE_PATH, at, 0., ship)
 }
 
@@ -266,8 +315,23 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
         interact::spawn_interactable(commands, asset_server, id, translation, &interactable);
     }
 
-    for spawn in std::mem::take(&mut world.spawns) {
+    let spawns = std::mem::take(&mut world.spawns);
+    let roles = assign_roles(&spawns.iter().map(|spawn| spawn.name.as_str()).collect::<Vec<_>>());
+    for (spawn, role) in spawns.into_iter().zip(roles) {
         let Spawn { position, angle, derelict, .. } = spawn;
+        if let Some(role) = role {
+            let spawned = spawn_role_module(commands, asset_server, worlds, id, position, angle, role);
+            if let Some(entity) = spawned {
+                let circuits = starting_circuits(&spawn.name);
+                if circuits > 0 {
+                    commands.entity(entity).insert(StartingCircuits(circuits));
+                }
+                if derelict {
+                    commands.entity(entity).insert(Derelict);
+                }
+            }
+            continue;
+        }
         let spawned = match spawn.name.as_str() {
             // The players spawn when they join, see spawn_player
             "spawn_player" => {
@@ -277,22 +341,22 @@ fn spawn_world(commands: &mut Commands, asset_server: &AssetServer, worlds: &mut
             "spawn_asteroid" => spawn_prefab(commands, asset_server, worlds, id, ASTEROID_PATH, position, angle, Asteroid),
             // It has no battery of its own, so it runs on what it is tethered to
             "spawn_ship_alpha" => spawn_prefab(commands, asset_server, worlds, id, SHIP_ALPHA_PATH, position, angle, ShipAlpha),
-            // The one the players start in has a handcrank, the derelict one doesn't
-            "spawn_cargo_module" if derelict => {
-                let left_out = &STARTING_CARGO_LEFT_OUT;
-                spawn_prefab_without_ports(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, left_out, CargoModule)
-            }
+            // Without a role, so it can do everything, see module_roles.rs. The cargo modules with a role are above.
             "spawn_cargo_module" => {
                 let left_out = &STARTING_CARGO_LEFT_OUT;
-                let marker = (CargoModule, Handcrank, ModuleHud);
-                spawn_prefab_without_ports(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, left_out, marker)
+                spawn_prefab_without_ports(commands, asset_server, worlds, id, CARGO_MODULE_PATH, position, angle, left_out, plain_cargo_module())
+            }
+            "spawn_claw_module" => spawn_prefab(commands, asset_server, worlds, id, CLAW_MODULE_PATH, position, angle, ClawModule::default()),
+            "spawn_cockpit_module" => {
+                spawn_prefab(commands, asset_server, worlds, id, COCKPIT_MODULE_PATH, position, angle, ShipPart(SpacecraftPart::Cockpit))
             }
             // Static in the RUBE file, so it stays where it is
             "spawn_junk_a" => spawn_prefab(commands, asset_server, worlds, id, JUNK_A_PATH, position, angle, Junk::default()),
             "spawn_drill_station" => {
                 // In front of the asteroid it is on
                 let in_front = Transform::from_xyz(0., 0., 1.1);
-                spawn_prefab(commands, asset_server, worlds, id, DRILL_STATION_PATH, position, angle, (UsesPower, DrillStation::default()))
+                let station = (UsesPower, DrillStation::default(), NeedsRepair(&REPAIR_COST));
+                spawn_prefab(commands, asset_server, worlds, id, DRILL_STATION_PATH, position, angle, station)
                     .inspect(|station| { commands.entity(*station).insert(in_front); })
             }
             name => {
@@ -334,7 +398,7 @@ pub(crate) fn spawn_prefab_scaled(
     scale: f32,
     marker: impl Bundle,
 ) -> Option<Entity> {
-    spawn_prefab_with(commands, asset_server, worlds, id, path, position, angle, scale, &[], marker)
+    spawn_prefab_with(commands, asset_server, worlds, id, path, position, angle, scale, &[], None, marker)
 }
 
 /// spawn_prefab, without the extension ports on the sides in `left_out`
@@ -350,9 +414,11 @@ pub(crate) fn spawn_prefab_without_ports(
     left_out: &[Side],
     marker: impl Bundle,
 ) -> Option<Entity> {
-    spawn_prefab_with(commands, asset_server, worlds, id, path, position, angle, 1., left_out, marker)
+    spawn_prefab_with(commands, asset_server, worlds, id, path, position, angle, 1., left_out, None, marker)
 }
 
+/// spawn_prefab, without the extension ports on the sides in `left_out`, and with its portal leading into a world
+/// made from the world file `inside`, if there is one, instead of the one the RUBE file names, see load_prefab
 #[allow(clippy::too_many_arguments)]
 fn spawn_prefab_with(
     commands: &mut Commands,
@@ -364,10 +430,11 @@ fn spawn_prefab_with(
     angle: f32,
     scale: f32,
     left_out: &[Side],
+    inside: Option<&str>,
     marker: impl Bundle,
 ) -> Option<Entity> {
     let entity = commands.spawn_empty().id();
-    let Some(prefab) = worlds.load_prefab(id, entity, path, position, angle, scale, left_out) else {
+    let Some(prefab) = worlds.load_prefab(id, entity, path, position, angle, scale, left_out, inside) else {
         warn!("{path} needs a body");
         commands.entity(entity).despawn();
         return None;
@@ -455,7 +522,7 @@ fn spawn_cargo_module(
 
     let area = worlds.get(WorldId::DEEP_SPACE).area.inflate(-SPAWN_MARGIN);
     let position = area.min + area.size() * Vec2::new(fastrand::f32(), fastrand::f32());
-    spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CARGO_MODULE_PATH, to_b2(position), 0., CargoModule);
+    spawn_prefab(&mut commands, &asset_server, &mut worlds, WorldId::DEEP_SPACE, CARGO_MODULE_PATH, to_b2(position), 0., plain_cargo_module());
 }
 
 pub(crate) struct SpawnPlugin;

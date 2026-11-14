@@ -47,8 +47,8 @@ fn chomp(
     raw_materials: Query<&RawMaterial>,
 ) {
     for (claw, in_world, mut module, mut sprite, powered) in &mut claws {
-        // The cargo module the claw is tethered to, if it is
-        let hold = worlds.get(in_world.0).tethered(claw).into_iter().find(|entity| holds.contains(*entity));
+        // The cargo modules the claw is tethered to, which what it takes in goes into, the first with room for it
+        let hold: Vec<Entity> = worlds.get(in_world.0).tethered(claw).into_iter().filter(|entity| holds.contains(*entity)).collect();
         let Some(body) = worlds.get(in_world.0).bodies.get(&claw) else {
             continue;
         };
@@ -68,19 +68,20 @@ fn chomp(
             }
             let entity = edge.other.upgrade()?.borrow().get_user_data()?.entity?;
             let metal_or_ice = matches!(raw_materials.get(entity), Ok(RawMaterial::Metal | RawMaterial::Ice));
-            (small_asteroids.contains(entity) || hold.is_some() && metal_or_ice).then_some(entity)
+            (small_asteroids.contains(entity) || !hold.is_empty() && metal_or_ice).then_some(entity)
         }).collect();
 
-        let mut hold = hold.and_then(|hold| holds.get_mut(hold).ok());
         for entity in chomped {
             if let Ok(&kind) = small_asteroids.get(entity) {
                 // What it breaks up into is immune for a moment, and taken in after that
                 break_asteroid(&mut commands, &asset_server, &mut worlds, in_world.0, entity, kind, &CLAW_YIELD);
-            } else if let (Ok(&material), Some(hold)) = (raw_materials.get(entity), &mut hold) {
+            } else if let Ok(&material) = raw_materials.get(entity) {
                 let world = worlds.get_mut(in_world.0);
-                // A body touching with more than one fixture is only taken in once. While the storage of its
-                // material is full the jaws leave it be.
-                if !world.bodies.contains_key(&entity) || !hold.add(material) {
+                // A body touching with more than one fixture is only taken in once. While every storage is full of its
+                // material the jaws leave it be.
+                if !world.bodies.contains_key(&entity)
+                    || !hold.iter().any(|hold| holds.get_mut(*hold).is_ok_and(|mut storage| storage.add(material)))
+                {
                     continue;
                 }
                 let position = to_vec2(world.bodies[&entity].borrow().get_position());

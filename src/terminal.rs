@@ -29,8 +29,9 @@ use crate::{
     camera::{MainView, view_names, view_options},
     claw::ClawModule,
     crafting::{Recipe, Upgrade, Upgrades, can_afford, pay},
-    derelict::Derelict,
-    drill_station::{DrillStation, REPAIR_METAL},
+    derelict::{Derelict, Identified},
+    drill_station::DrillStation,
+    module_roles::{Capabilities, Capability, ModuleRole, NeedsRepair},
     effects::Gain,
     generator::{Generator, GeneratorPhase},
     enemy::DistressCall,
@@ -81,6 +82,9 @@ const CRANK_REACH: f32 = 0.7;
 // let go of slows down, in seconds
 const CRANK_SMOOTH_SECONDS: f32 = 0.3;
 const CRANK_SPIN_DOWN_SECONDS: f32 = 0.5;
+// A handcrank turning at least this fast lights the lightning bolts of its ship, see module_hud.rs. Its speed only
+// dies away after the sticks let go, so it never quite reaches 0.
+const CRANK_LIT_TURNS_PER_SECOND: f32 = 0.2;
 
 /// A list of choices on the screen
 #[derive(Clone, Copy, PartialEq)]
@@ -163,8 +167,8 @@ enum Task {
     Upgrade(Upgrade),
     /// Lures an enemy ship in, see enemy.rs
     DistressCall,
-    /// Repairs the broken drill station the terminal is in with metal the player carries, see drill_station.rs
-    RepairDrillStation,
+    /// Repairs the broken module the terminal is in with what the player carries, see NeedsRepair
+    RepairModule,
     /// Switches the drill station the terminal is in on or off, see drill_station.rs
     ToggleDrillStation,
     /// Switches the drill module of the ship on or off, see ship_drill.rs
@@ -191,17 +195,23 @@ struct Views {
 impl Views {
     fn new(
         interactables: &Query<(&Interactable, Option<&ChildOf>)>,
-        derelicts: &Query<(), With<Derelict>>,
+        derelicts: &Query<Has<Identified>, With<Derelict>>,
         nicknames: &Query<&Nickname>,
+        roles: &Query<&ModuleRole>,
         worlds: &PhysicsWorlds,
         main_view: &MainView,
     ) -> Self {
         let options = view_options(interactables.iter().map(|(interactable, _)| interactable));
-        // The nickname of the module whose portal leads into a world
-        let nickname = |id: WorldId| interactables.iter()
+        // The module whose portal leads into a world
+        let module = |id: WorldId| interactables.iter()
             .find(|(interactable, _)| interactable.leads_to() == Some(id))
-            .and_then(|(_, parent)| Some(nicknames.get(parent?.parent()).ok()?.0));
-        let names = view_names(&options, worlds, nickname);
+            .and_then(|(_, parent)| Some(parent?.parent()));
+        // A derelict nobody has looked at the terminal of is just an unknown module, see Identified
+        let unknown = |id: WorldId| module(id).is_some_and(|module| derelicts.get(module).is_ok_and(|identified| !identified));
+        let nickname = |id: WorldId| if unknown(id) { None } else { Some(nicknames.get(module(id)?).ok()?.0) };
+        // Every cargo module has the same inside, so one with a role is named by its role, not its inside
+        let role = |id: WorldId| if unknown(id) { Some("unknown module") } else { Some(roles.get(module(id)?).ok()?.name()) };
+        let names = view_names(&options, worlds, role, nickname);
         // A derelict module's inside is the world its portal leads into
         let is_derelict = |id: WorldId| interactables.iter().any(|(interactable, parent)| {
             interactable.leads_to() == Some(id) && parent.is_some_and(|parent| derelicts.contains(parent.parent()))
@@ -214,12 +224,14 @@ impl Views {
 /// The kind of ship module a terminal is in, which decides what its root menu has
 #[derive(Clone, Copy)]
 enum ModuleKind {
-    /// Only repairs the drill station while it is broken, and then switches it on and off
-    DrillStation { repaired: bool, on: bool },
+    /// Any module that is broken, see NeedsRepair. Its terminal only repairs it.
+    Broken,
+    /// Only switches the drill station on and off. It is on when true.
+    DrillStation(bool),
     /// Only pilots the ship
     ShipAlpha,
-    /// Everything else, as in a cargo module, or a terminal in no module. With whether its generator is running, when
-    /// it has one.
+    /// Everything else, as in a cargo module, or a terminal in no module, which can do what its ship's Capabilities
+    /// let it. With whether the generator of the ship is running, when it has one.
     Other(Option<bool>),
 }
 
@@ -242,19 +254,49 @@ struct Machines<'w, 's> {
     names: Query<'w, 's, (Has<CargoModule>, Has<WideFrameModule>, Has<ClawModule>, Has<DrillModule>)>,
     drills: Query<'w, 's, &'static mut DrillModule>,
     nicknames: Query<'w, 's, &'static Nickname>,
+    roles: Query<'w, 's, &'static ModuleRole>,
+    broken: Query<'w, 's, &'static NeedsRepair>,
+    /// The derelicts the players don't know yet, see Identified
+    unknown: Query<'w, 's, (), (With<Derelict>, Without<Identified>)>,
 }
 
 impl Machines<'_, '_> {
     /// The kind of the ship module a terminal is in, if it is in one
-    fn kind(&self, module: Option<Entity>) -> ModuleKind {
+    fn kind(&self, worlds: &PhysicsWorlds, module: Option<Entity>) -> ModuleKind {
         let Some(module) = module else {
             return ModuleKind::Other(None);
         };
-        match self.drill_stations.get(module) {
-            Ok(station) => ModuleKind::DrillStation { repaired: station.repaired, on: station.on },
-            Err(_) if self.ship_alphas.contains(module) => ModuleKind::ShipAlpha,
-            Err(_) => ModuleKind::Other(self.generators.get(module).ok().map(|generator| generator.running)),
+        if self.broken.contains(module) {
+            return ModuleKind::Broken;
         }
+        match self.drill_stations.get(module) {
+            Ok(station) => ModuleKind::DrillStation(station.on),
+            Err(_) if self.ship_alphas.contains(module) => ModuleKind::ShipAlpha,
+            Err(_) => ModuleKind::Other(
+                self.ship_generator(worlds, Some(module)).and_then(|generator| self.generators.get(generator).ok()).map(|generator| generator.running),
+            ),
+        }
+    }
+
+    /// What a terminal in the module can do: what every working module tethered or docked to it gives, see
+    /// module_roles.rs. A cargo module without a role gives everything, and so does a terminal in no module.
+    fn capabilities(&self, worlds: &PhysicsWorlds, module: Option<Entity>) -> Capabilities {
+        let Some(module) = module else {
+            return Capabilities::ALL;
+        };
+        tethered_to(worlds, module).into_iter()
+            .filter(|entity| !self.broken.contains(*entity))
+            .fold(Capabilities::default(), |capabilities, entity| match self.roles.get(entity) {
+                Ok(role) => capabilities.union(role.capabilities()),
+                Err(_) if matches!(self.names.get(entity), Ok((true, ..))) => Capabilities::ALL,
+                Err(_) => capabilities,
+            })
+    }
+
+    /// The working generator of the ship the module is part of, the module's own if it has one
+    fn ship_generator(&self, worlds: &PhysicsWorlds, module: Option<Entity>) -> Option<Entity> {
+        tethered_to(worlds, module?).into_iter()
+            .find(|entity| self.generators.contains(*entity) && !self.broken.contains(*entity))
     }
 
     /// The module and the modules docked to it, the module first
@@ -278,11 +320,21 @@ impl Machines<'_, '_> {
     }
 
     /// What a ship module is called in the terminal, with its nickname after it if it has one
+    /// A derelict nobody has looked at the terminal of is just an unknown module, see Identified.
     fn name(&self, module: Entity) -> String {
+        if self.unknown.contains(module) {
+            return "unknown module".to_owned();
+        }
+        self.known_name(module)
+    }
+
+    /// What a ship module is, whether the players know it yet or not, with its nickname after it if it has one
+    fn known_name(&self, module: Entity) -> String {
         if let Ok(part) = self.ship_parts.get(module) {
             return part.0.name().to_owned();
         }
         let name = match self.names.get(module) {
+            _ if self.roles.contains(module) => self.roles.get(module).map_or("module", |role| role.name()),
             Ok((true, ..)) => "cargo module",
             Ok((_, true, ..)) => "wide frame",
             Ok((_, _, true, _)) => "claw",
@@ -295,12 +347,11 @@ impl Machines<'_, '_> {
         }
     }
 
-    /// What the terminal's own screen is called: the module it is in, when that has a nickname
+    /// What the terminal's own screen is called: the module it is in, when that has a nickname. For what it is, as
+    /// whoever is at its terminal finds that out, see identify_derelicts.
     fn screen_title(&self, module: Option<Entity>) -> Option<String> {
         let module = module.filter(|module| self.nicknames.contains(*module))?;
-        let name = self.name(module);
-        let mut letters = name.chars();
-        letters.next().map(|first| first.to_uppercase().chain(letters).collect())
+        Some(capitalized(&self.known_name(module)))
     }
 
     /// The parts of the spacecraft docked to the ship the module is part of
@@ -320,20 +371,49 @@ impl Machines<'_, '_> {
     }
 }
 
+/// What the entries of the menus depend on, for the terminal a player is at
+struct MenuContext<'a> {
+    views: &'a Views,
+    module: ModuleKind,
+    /// What the ship the terminal is on can do, see Machines::capabilities
+    capabilities: Capabilities,
+    spacecraft: &'a Spacecraft,
+    fuel: Fuel,
+    ports: Option<&'a ExtensionPorts>,
+    ship_ports: &'a [ShipPorts<'a>],
+    handcrank: bool,
+    drill: Option<bool>,
+}
+
 impl Menu {
+    /// Whether an entry with `command` is there at all, by what the ship can do. A menu of menus is only there when it
+    /// has something in it.
+    fn shown(command: Command, context: &MenuContext) -> bool {
+        let has = |capability| context.capabilities.has(capability);
+        match command {
+            Command::Open(Menu::InventoryCategory) => has(Capability::Inventory),
+            Command::Open(Menu::Craft) => has(Capability::Craft),
+            Command::Open(Menu::Upgrade) => has(Capability::Upgrade),
+            Command::Open(Menu::BuildShipModule) => has(Capability::BuildShipModule),
+            Command::Open(Menu::SpaceTravel) => has(Capability::SpaceTravel),
+            // A ship needs a cockpit to be piloted too, see pilot.rs
+            Command::Open(Menu::Pilot) => has(Capability::Pilot) && context.spacecraft.has(SpacecraftPart::Cockpit),
+            Command::Open(Menu::Docking) => has(Capability::Docking),
+            Command::Open(Menu::Recharge) => has(Capability::Recharge),
+            Command::Open(Menu::Generator) => has(Capability::Generator),
+            Command::Open(Menu::Camera) => has(Capability::Camera),
+            Command::Do(Task::DistressCall) => has(Capability::DistressCall),
+            Command::Open(menu @ (Menu::Ship | Menu::OperationPanels)) => !menu.current_entries(context).is_empty(),
+            _ => true,
+        }
+    }
+
     /// The entries of the menu, made up as the game goes for the ones that change
-    fn current_entries(
-        self,
-        views: &Views,
-        module: ModuleKind,
-        spacecraft: &Spacecraft,
-        fuel: Fuel,
-        ports: Option<&ExtensionPorts>,
-        ship_ports: &[ShipPorts],
-        handcrank: bool,
-        drill: Option<bool>,
-    ) -> Vec<(String, Command)> {
+    fn current_entries(self, context: &MenuContext) -> Vec<(String, Command)> {
+        let &MenuContext { views, module, spacecraft, fuel, ports, ship_ports, handcrank, drill, .. } = context;
         let entries = || self.entries().iter().map(|(name, command)| (name.to_string(), *command));
+        // Only what the ship can do
+        let shown_entries = || entries().filter(|(_, command)| Menu::shown(*command, context));
         match self {
             // A derelict can't be watched until it has power
             Menu::Camera => views.options.iter()
@@ -345,16 +425,21 @@ impl Menu {
                 .collect(),
             Menu::Root => match module {
                 // What it needs is shown under the menu, see repair_status
-                ModuleKind::DrillStation { repaired: false, .. } => {
-                    vec![("Repair drill station".to_owned(), Command::Do(Task::RepairDrillStation))]
-                }
-                ModuleKind::DrillStation { repaired: true, on } => {
+                ModuleKind::Broken => vec![("Repair".to_owned(), Command::Do(Task::RepairModule))],
+                ModuleKind::DrillStation(on) => {
                     let toggle = if on { "Turn drill station off" } else { "Turn drill station on" };
                     vec![(toggle.to_owned(), Command::Do(Task::ToggleDrillStation))]
                 }
                 ModuleKind::ShipAlpha => vec![("Pilot ship".to_owned(), Command::Open(Menu::Pilot))],
-                ModuleKind::Other(_) => entries().collect(),
+                ModuleKind::Other(_) => {
+                    let entries: Vec<_> = shown_entries().collect();
+                    if entries.is_empty() {
+                        return vec![("Nothing to do here alone. Dock or tether modules.".to_owned(), Command::Disabled)];
+                    }
+                    entries
+                }
             },
+            Menu::Ship => shown_entries().collect(),
             // Only what it can do now can be chosen
             Menu::Generator => {
                 let running = match module {
@@ -371,12 +456,9 @@ impl Menu {
                 }
                 entries
             }
-            // A ship needs a cockpit to be piloted, see pilot.rs, so without one there is no "Pilot ship" at all
-            // And the drill of the ship, when it has one
+            // What the ship can do, see shown, and the drill of the ship, when it has one
             Menu::OperationPanels => {
-                let mut entries: Vec<_> = entries()
-                    .filter(|(_, command)| !matches!(command, Command::Open(Menu::Pilot)) || spacecraft.has(SpacecraftPart::Cockpit))
-                    .collect();
+                let mut entries: Vec<_> = shown_entries().collect();
                 if let Some(on) = drill {
                     let name = if on { "Drill: on" } else { "Drill: off" };
                     entries.push((name.to_owned(), Command::Do(Task::ToggleShipDrill)));
@@ -642,6 +724,11 @@ impl TerminalScreen {
     pub(crate) fn cranking(&self) -> bool {
         self.open && self.menu == Menu::Handcrank
     }
+
+    /// The module whose handcrank this screen is turning fast enough to make charge, see module_hud.rs
+    pub(crate) fn handcranked(&self) -> Option<Entity> {
+        self.module.filter(|_| self.cranking() && self.crank.turns_per_second() >= CRANK_LIT_TURNS_PER_SECOND)
+    }
 }
 
 #[derive(Resource)]
@@ -713,7 +800,7 @@ fn icon(command: Command) -> &'static str {
             Task::View(_) => "📷",
             Task::Upgrade(_) => "🔼",
             Task::DistressCall => "📡",
-            Task::RepairDrillStation => "🔧",
+            Task::RepairModule => "🔧",
             Task::ToggleDrillStation | Task::ToggleShipDrill => "🔩",
             Task::RunGenerator(_) => "⚡",
             Task::StartShipModule(..) => "🔨",
@@ -792,7 +879,7 @@ fn choose_in_terminals(
     mut cargo_holds: Query<(&InWorld, &mut CargoInventory)>,
     powered: Query<(), With<Powered>>,
     interactables: Query<(&Interactable, Option<&ChildOf>)>,
-    derelicts: Query<(), With<Derelict>>,
+    derelicts: Query<Has<Identified>, With<Derelict>>,
     worlds: NonSend<PhysicsWorlds>,
     mut main_view: ResMut<MainView>,
     sandbox: Res<Sandbox>,
@@ -801,7 +888,7 @@ fn choose_in_terminals(
     mut machines: Machines,
     mut victories: MessageWriter<Victory>,
 ) {
-    let views = Views::new(&interactables, &derelicts, &machines.nicknames, &worlds, &main_view);
+    let views = Views::new(&interactables, &derelicts, &machines.nicknames, &machines.roles, &worlds, &main_view);
     for (controller_input, mut screen, in_world, transform, mut carried, mut player, mut upgrades) in &mut players {
         if !screen.open {
             continue;
@@ -813,7 +900,8 @@ fn choose_in_terminals(
             }
             continue;
         }
-        let module = machines.kind(screen.module);
+        let module = machines.kind(&worlds, screen.module);
+        let capabilities = machines.capabilities(&worlds, screen.module);
         // The other modules are tethered to it, so the modules are looked up as the player isn't one of them
         let ice_in = |entity| modules.get(entity).ok().map(|(_, stored, ..)| stored.count(RawMaterial::Ice));
         let fuel = Fuel::new(screen.module.map_or(0, |module| spacecraft::tethered_ice(&worlds, module, ice_in)), free.0);
@@ -821,7 +909,19 @@ fn choose_in_terminals(
         let drill = machines.ship_drill_on(&worlds, screen.module);
         let ports = screen.module.and_then(|module| machines.extension_ports.get(module).ok());
         let ship_ports = machines.ship_ports(&worlds, screen.module);
-        let entries = screen.menu.current_entries(&views, module, &spacecraft, fuel, ports, &ship_ports, screen.handcrank, drill);
+        let context = MenuContext {
+            views: &views,
+            module,
+            capabilities,
+            spacecraft: &spacecraft,
+            fuel,
+            ports,
+            ship_ports: &ship_ports,
+            handcrank: screen.handcrank,
+            drill,
+        };
+        let entries = screen.menu.current_entries(&context);
+        drop(context);
         drop(ship_ports);
         let Some(task) = choose_in_terminal(controller_input, &mut screen, &entries) else {
             continue;
@@ -848,16 +948,19 @@ fn choose_in_terminals(
             continue;
         }
         // Paid with what the player carries, free in free mode
-        if let Task::RepairDrillStation = task {
-            if let Some(mut station) = screen.module.and_then(|module| machines.drill_stations.get_mut(module).ok()) {
-                screen.message = Some(if free.0 || carried.count(RawMaterial::Metal) >= REPAIR_METAL {
+        if let Task::RepairModule = task {
+            if let Some(module) = screen.module
+                && let Ok(&NeedsRepair(cost)) = machines.broken.get(module)
+            {
+                let name = capitalized(&machines.name(module));
+                screen.message = Some(if free.0 || can_afford(cost, &[&mut *carried]) {
                     if !free.0 {
-                        carried.take(RawMaterial::Metal, REPAIR_METAL);
+                        pay(cost, &mut [&mut *carried]);
                     }
-                    station.repaired = true;
-                    "Drill station repaired.".into()
+                    commands.entity(module).remove::<NeedsRepair>();
+                    format!("{name} repaired.")
                 } else {
-                    format!("You need {REPAIR_METAL} metal to repair it.")
+                    "You don't carry what it takes to repair it.".into()
                 });
             }
             continue;
@@ -869,8 +972,10 @@ fn choose_in_terminals(
             }
             continue;
         }
+        // The generator of the ship, wherever on it that is
         if let Task::RunGenerator(run) = task {
-            if let Some(mut generator) = screen.module.and_then(|module| machines.generators.get_mut(module).ok()) {
+            let generator = machines.ship_generator(&worlds, screen.module);
+            if let Some(mut generator) = generator.and_then(|generator| machines.generators.get_mut(generator).ok()) {
                 generator.running = run;
                 screen.message = Some(if run { "Generator started." } else { "Generator stopped." }.into());
             }
@@ -932,10 +1037,11 @@ fn choose_in_terminals(
                 let holds = cargo_holds.iter_mut().filter(|(hold_world, _)| hold_world.0 == in_world.0);
                 craft(recipe, &mut stores, holds.map(|(_, hold)| hold), free.0)
             }
-            // Into the module's own storage
-            Task::MoveToModule => match carried.move_into(stores[0]) {
+            // Into the module's own storage first, and what doesn't fit there into the others of the ship, as the
+            // lifeboat stores nothing
+            Task::MoveToModule => match stores.iter_mut().map(|store| carried.move_into(store)).sum::<u32>() {
                 0 if carried.total() == 0 => "You carry no raw materials.".into(),
-                0 => "The ship module has no room for what you carry.".into(),
+                0 => "The ship has no room for what you carry.".into(),
                 moved => {
                     let position = world_to_meters(in_world.0, transform.translation.truncate());
                     commands.trigger(Gain { world: in_world.0, position, amount: moved, material: None });
@@ -955,7 +1061,7 @@ fn choose_in_terminals(
             }
             Task::View(_)
             | Task::DistressCall
-            | Task::RepairDrillStation
+            | Task::RepairModule
             | Task::ToggleDrillStation
             | Task::ToggleShipDrill
             | Task::RunGenerator(_)
@@ -1134,7 +1240,7 @@ fn draw_terminals(
     storages: Query<&RawStorage>,
     powered: Query<(), With<Powered>>,
     interactables: Query<(&Interactable, Option<&ChildOf>)>,
-    derelicts: Query<(), With<Derelict>>,
+    derelicts: Query<Has<Identified>, With<Derelict>>,
     worlds: NonSend<PhysicsWorlds>,
     main_view: Res<MainView>,
     sandbox: Res<Sandbox>,
@@ -1143,7 +1249,7 @@ fn draw_terminals(
     mut flashed: ResMut<FlashedPorts>,
 ) {
     flashed.0.clear();
-    let views = Views::new(&interactables, &derelicts, &machines.nicknames, &worlds, &main_view);
+    let views = Views::new(&interactables, &derelicts, &machines.nicknames, &machines.roles, &worlds, &main_view);
     // An astronaut tethered to a module isn't one, so what it carries isn't fuel
     let ice_in = |entity| storages.get(entity).ok().filter(|_| !players.contains(entity)).map(|stored| stored.count(RawMaterial::Ice));
     // What the whole ship the screen's module is part of stores together, not what the astronauts tethered to it carry
@@ -1163,7 +1269,7 @@ fn draw_terminals(
             continue;
         }
         if screen.shows_power_off(&powered) {
-            draw_power_off(tui);
+            draw_power_off(tui, machines.screen_title(screen.module));
             continue;
         }
         match screen.menu {
@@ -1181,13 +1287,24 @@ fn draw_terminals(
             }
             _ => {
                 let stored = ship_stored(screen);
-                let module = machines.kind(screen.module);
+                let module = machines.kind(&worlds, screen.module);
                 let fuel = Fuel::new(screen.module.map_or(0, |module| spacecraft::tethered_ice(&worlds, module, ice_in)), free.0);
                 let spacecraft = machines.spacecraft(&worlds, screen.module);
                 let drill = machines.ship_drill_on(&worlds, screen.module);
                 let ports = screen.module.and_then(|module| machines.extension_ports.get(module).ok());
                 let ship_ports = machines.ship_ports(&worlds, screen.module);
-                let entries = screen.menu.current_entries(&views, module, &spacecraft, fuel, ports, &ship_ports, screen.handcrank, drill);
+                let context = MenuContext {
+                    views: &views,
+                    module,
+                    capabilities: machines.capabilities(&worlds, screen.module),
+                    spacecraft: &spacecraft,
+                    fuel,
+                    ports,
+                    ship_ports: &ship_ports,
+                    handcrank: screen.handcrank,
+                    drill,
+                };
+                let entries = screen.menu.current_entries(&context);
                 // The port the screen is about flashes in deep space
                 match (screen.menu, entries.get(screen.selected).map(|(_, command)| *command)) {
                     (Menu::ChooseShipModule(module, index), _)
@@ -1195,15 +1312,15 @@ fn draw_terminals(
                     _ => {}
                 }
                 let details = match screen.menu {
-                    Menu::Root if matches!(module, ModuleKind::DrillStation { repaired: false, .. }) => {
-                        Some(repair_status(carried, free.0))
-                    }
+                    Menu::Root if matches!(module, ModuleKind::Broken) => screen.module
+                        .and_then(|module| machines.broken.get(module).ok())
+                        .map(|&NeedsRepair(cost)| repair_status(carried, cost, free.0)),
                     Menu::SpaceTravel => Some(requirements(&spacecraft, fuel)),
                     Menu::BuildShipModule => Some(ship_module_status(&ship_ports)),
                     Menu::Docking => ports.map(|ports| docking_status(ports.sensor)),
                     // The same ice as for the spacecraft's fuel
-                    Menu::Generator => screen.module
-                        .and_then(|module| machines.generators.get(module).ok())
+                    Menu::Generator => machines.ship_generator(&worlds, screen.module)
+                        .and_then(|generator| machines.generators.get(generator).ok())
                         .map(|generator| generator_status(generator, fuel.ice)),
                     _ => None,
                 };
@@ -1240,9 +1357,10 @@ fn draw_inventory(mut tui: Mut<Tui>, title: &str, storage: Option<&RawStorage>) 
     });
 }
 
-fn draw_power_off(mut tui: Mut<Tui>) {
+/// "Power off", under what the module is called, so a derelict tells what it is even without power
+fn draw_power_off(mut tui: Mut<Tui>, title: Option<String>) {
     tui.draw(|frame| {
-        let block = Block::bordered().title("Terminal");
+        let block = Block::bordered().title(title.unwrap_or_else(|| "Terminal".to_owned()));
         let inside = block.inner(frame.area());
         frame.render_widget(block, frame.area());
         // In the middle of the screen
@@ -1493,17 +1611,22 @@ fn requirements(spacecraft: &Spacecraft, fuel: Fuel) -> Paragraph<'static> {
     Paragraph::new(lines).block(Block::bordered().title("Requirements"))
 }
 
-/// That the drill station is broken, and the metal it takes to repair it, out of what the player carries
-fn repair_status(carried: &RawStorage, free: bool) -> Paragraph<'static> {
-    let have = carried.count(RawMaterial::Metal);
-    let cost = Line::from(format!("{:<20}{REPAIR_METAL:>3}  (have {have})", material_name(RawMaterial::Metal)));
-    let lines = vec![
-        Line::from("This is broken."),
-        Line::from(""),
-        if free || have >= REPAIR_METAL { cost } else { cost.red() },
-    ];
+/// That the module is broken, and what it takes to repair it, out of what the player carries
+fn repair_status(carried: &RawStorage, cost: &[(RawMaterial, u32)], free: bool) -> Paragraph<'static> {
+    let mut lines = vec![Line::from("This is broken."), Line::from("")];
+    lines.extend(cost.iter().map(|&(material, amount)| {
+        let have = carried.count(material);
+        let line = Line::from(format!("{:<20}{amount:>3}  (have {have})", material_name(material)));
+        if free || have >= amount { line } else { line.red() }
+    }));
     let title = if free { "Repair needs, free in free mode" } else { "Repair needs" };
     Paragraph::new(lines).block(Block::bordered().title(title))
+}
+
+/// `name` with its first letter capitalized, as in a title
+fn capitalized(name: &str) -> String {
+    let mut letters = name.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 fn needs(title: &str, cost: &[(RawMaterial, u32)], stored: Option<&RawStorage>) -> Paragraph<'static> {
@@ -1644,6 +1767,20 @@ fn battery_gauge(title: &str, charge: u32, capacity: u32) -> Gauge<'_> {
         .label(format!("{charge} / {capacity}"))
 }
 
+/// A derelict is identified once someone opens its terminal, with power or without, as the screen says what it is.
+/// From then on it is named for what it is everywhere, see Machines::name and Views.
+fn identify_derelicts(
+    mut commands: Commands,
+    screens: Query<&TerminalScreen, Changed<TerminalScreen>>,
+    unknown: Query<(), (With<Derelict>, Without<Identified>)>,
+) {
+    for screen in &screens {
+        if let Some(module) = screen.module.filter(|module| screen.open && unknown.contains(*module)) {
+            commands.entity(module).insert(Identified);
+        }
+    }
+}
+
 pub struct TerminalScreenPlugin;
 
 impl Plugin for TerminalScreenPlugin {
@@ -1653,6 +1790,7 @@ impl Plugin for TerminalScreenPlugin {
             .add_systems(Startup, load_terminal_font)
             .add_systems(Update, (
                 show_terminals,
+                identify_derelicts,
                 choose_in_terminals,
                 charge_batteries.after(choose_in_terminals),
                 recharge_astronauts.after(choose_in_terminals),

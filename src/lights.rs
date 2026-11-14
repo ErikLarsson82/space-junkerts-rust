@@ -5,6 +5,7 @@
 use bevy::prelude::*;
 
 use crate::{
+    derelict::Derelict,
     interact::Interactable,
     physics::{PIXELS_PER_METER, WorldId, meters_to_world},
     power::{self, Powered, UsesPower},
@@ -59,20 +60,21 @@ pub(crate) fn spawn_darkness(commands: &mut Commands, id: WorldId, center: Vec2,
     ));
 }
 
-/// Darkens each interior while the module round it has no power, and flickers its lights on when the power comes back
+/// Darkens each interior while the module round it has no power, and flickers its lights on when the power comes back.
+/// A derelict stays dark even with power, until it is the players' own, see derelict.rs.
 fn switch_lights(
     time: Res<Time>,
     mut restored: MessageWriter<PowerRestored>,
     mut darknesses: Query<(&mut Darkness, &mut Visibility)>,
     portals: Query<(&Interactable, &ChildOf)>,
-    modules: Query<Has<Powered>, With<UsesPower>>,
+    modules: Query<(Has<Powered>, Has<Derelict>), With<UsesPower>>,
 ) {
     for (mut darkness, mut visibility) in &mut darknesses {
         // The module whose portal leads into the interior. An interior of something that doesn't use power stays lit.
         let powered = portals.iter()
             .filter(|(portal, _)| portal.leads_to() == Some(darkness.world))
             .find_map(|(_, parent)| modules.get(parent.parent()).ok())
-            .unwrap_or(true);
+            .is_none_or(|(powered, derelict)| powered && !derelict);
         match darkness.powered {
             None => darkness.powered = Some(powered),
             Some(was) if was != powered => {

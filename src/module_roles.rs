@@ -1,0 +1,248 @@
+//! The roles of the cargo modules in the world: the lifeboat the players start in, and the modules they find. They all
+//! have the body and the inside of a cargo module, with the art of their role over the middle of the hull. Each role
+//! gives the ship it is part of some of what a terminal can do, see Capability. A terminal offers what every working
+//! module tethered or docked to its own gives, see terminal.rs, so no module can do much alone.
+//! Every role but the lifeboat starts out broken, see NeedsRepair, and gives nothing until it is repaired at its own
+//! terminal. The ones the world file marks derelict are derelict too: the players power one up to reach its terminal,
+//! repair it, and only then is it theirs, with its lights on and its terminal online, see derelict.rs.
+//! The easy and difficult ones start with a few electronic circuits in their cargo spot, see starting_circuits.
+//! The world file has three kinds of spawn points for them: spawn_cargo_module_lifeboat, and
+//! spawn_cargo_module_easy and spawn_cargo_module_difficult, which each get a role picked at random from EASY or
+//! DIFFICULT, never the same role twice, see assign_roles.
+//! A cargo module without a role, as the ones built into the sandbox ships, can do everything, as before.
+
+use bevy::prelude::*;
+
+use crate::{physics::RawMaterial, storage::CARGO_MODULE_CAPACITY};
+
+use RawMaterial::{ElectronicCircuit, Ice, Metal};
+
+/// What a working module of each role gives the ship it is part of
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ModuleRole {
+    Lifeboat,
+    Generator,
+    Workshop,
+    Comms,
+    Silo,
+    NavCore,
+}
+
+impl ModuleRole {
+    /// What spawn_cargo_module_easy and spawn_cargo_module_difficult pick from
+    pub(crate) const EASY: [ModuleRole; 3] = [ModuleRole::Comms, ModuleRole::Generator, ModuleRole::Workshop];
+    pub(crate) const DIFFICULT: [ModuleRole; 3] = [ModuleRole::Silo, ModuleRole::Comms, ModuleRole::NavCore];
+
+    /// The role a spawn point of the world file stands for, or picks from
+    pub(crate) fn pool(spawn: &str) -> Option<&'static [ModuleRole]> {
+        match spawn {
+            "spawn_cargo_module_lifeboat" => Some(&[ModuleRole::Lifeboat]),
+            "spawn_cargo_module_easy" => Some(&ModuleRole::EASY),
+            "spawn_cargo_module_difficult" => Some(&ModuleRole::DIFFICULT),
+            _ => None,
+        }
+    }
+
+    /// As in a sentence, "the generator module". Capitalized for a title.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            ModuleRole::Lifeboat => "lifeboat",
+            ModuleRole::Generator => "generator module",
+            ModuleRole::Workshop => "workshop module",
+            ModuleRole::Comms => "comms module",
+            ModuleRole::Silo => "silo",
+            ModuleRole::NavCore => "nav core",
+        }
+    }
+
+    /// Its art, drawn over the middle of the cargo module's hull. The lifeboat has the hull HUD there instead.
+    pub(crate) fn art(self) -> Option<&'static str> {
+        match self {
+            ModuleRole::Lifeboat => None,
+            ModuleRole::Generator => Some("4x/generator-module.png"),
+            ModuleRole::Workshop => Some("4x/workshop-module.png"),
+            ModuleRole::Comms => Some("4x/comms-module.png"),
+            ModuleRole::Silo => Some("4x/silo.png"),
+            ModuleRole::NavCore => Some("4x/nav-core-module.png"),
+        }
+    }
+
+    pub(crate) fn capabilities(self) -> Capabilities {
+        use Capability::*;
+        Capabilities::of(match self {
+            ModuleRole::Lifeboat => &[Docking],
+            ModuleRole::Generator => &[Generator, Recharge],
+            ModuleRole::Workshop => &[Inventory, Craft, Upgrade, BuildShipModule],
+            ModuleRole::Comms => &[DistressCall, Camera],
+            ModuleRole::Silo => &[Inventory],
+            ModuleRole::NavCore => &[Pilot, SpaceTravel],
+        })
+    }
+
+    /// What it takes to repair it, from what the astronaut carries. Rolled at random once, to be tuned in playtests.
+    pub(crate) fn repair_cost(self) -> Option<&'static [(RawMaterial, u32)]> {
+        match self {
+            ModuleRole::Lifeboat => None,
+            ModuleRole::Generator => Some(&[(Metal, 5), (Ice, 2)]),
+            ModuleRole::Workshop => Some(&[(Metal, 3), (Ice, 1)]),
+            ModuleRole::Comms => Some(&[(Metal, 8), (Ice, 3), (ElectronicCircuit, 1)]),
+            ModuleRole::Silo => Some(&[(Metal, 11), (Ice, 3), (ElectronicCircuit, 2)]),
+            ModuleRole::NavCore => Some(&[(Metal, 9), (Ice, 2), (ElectronicCircuit, 1)]),
+        }
+    }
+
+    /// How much of each raw material it stores. Only the workshop and the silo store anything, the silo a lot.
+    pub(crate) fn storage_capacity(self) -> u32 {
+        match self {
+            ModuleRole::Workshop => CARGO_MODULE_CAPACITY,
+            ModuleRole::Silo => 4 * CARGO_MODULE_CAPACITY,
+            _ => 0,
+        }
+    }
+
+    /// The world file of its inside. Every role has the cargo module's body, so this is what tells them apart inside,
+    /// in place of the portal_to of cargo-module.json. Only the lifeboat's has an on-board battery, and only the
+    /// lifeboat's and the workshop's a cargo spot.
+    pub(crate) fn inside(self) -> &'static str {
+        match self {
+            ModuleRole::Lifeboat => "lifeboat-layout",
+            ModuleRole::Generator => "generator-module-layout",
+            ModuleRole::Workshop => "workshop-module-layout",
+            ModuleRole::Comms => "comms-module-layout",
+            ModuleRole::Silo => "silo-module-layout",
+            ModuleRole::NavCore => "nav-core-module-layout",
+        }
+    }
+}
+
+/// Something a terminal can do, given by a working module of the ship it is on, see ModuleRole::capabilities
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Capability {
+    Docking,
+    Generator,
+    Recharge,
+    Inventory,
+    Craft,
+    Upgrade,
+    BuildShipModule,
+    DistressCall,
+    Camera,
+    Pilot,
+    SpaceTravel,
+}
+
+/// A set of capabilities
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct Capabilities(u16);
+
+impl Capabilities {
+    /// What a cargo module without a role can do
+    pub(crate) const ALL: Capabilities = Capabilities(u16::MAX);
+
+    pub(crate) fn of(capabilities: &[Capability]) -> Self {
+        Self(capabilities.iter().fold(0, |set, capability| set | 1 << *capability as u16))
+    }
+
+    pub(crate) fn has(self, capability: Capability) -> bool {
+        self.0 & 1 << capability as u16 != 0
+    }
+
+    pub(crate) fn union(self, other: Capabilities) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+/// A module that is broken, and what it takes to repair it at its terminal. It gives the ship nothing meanwhile.
+/// While it is derelict too, power only wakes its terminal, for the repair: it stays derelict until it is repaired,
+/// see derelict.rs.
+#[derive(Component)]
+pub(crate) struct NeedsRepair(pub(crate) &'static [(RawMaterial, u32)]);
+
+/// How many electronic circuits a cargo module starts with in its cargo spot, see inventory.rs
+#[derive(Component)]
+pub(crate) struct StartingCircuits(pub(crate) usize);
+
+/// How many electronic circuits the cargo module at a spawn point starts with: 0 to 3 at an easy one, and 2 or 4 at
+/// a difficult one, at random
+pub(crate) fn starting_circuits(spawn: &str) -> usize {
+    match spawn {
+        "spawn_cargo_module_easy" => fastrand::usize(0..=3),
+        "spawn_cargo_module_difficult" => if fastrand::bool() { 2 } else { 4 },
+        _ => 0,
+    }
+}
+
+/// A role for each of `spawns`, the names of the spawn points of a world, for the ones that are a cargo module with a
+/// role: the lifeboat for its spawn point, and a role at random from its pool for an easy or a difficult one, never one
+/// another spawn point has. If the pools are too small for that, the ones left over get no role.
+pub(crate) fn assign_roles(spawns: &[&str]) -> Vec<Option<ModuleRole>> {
+    const TRIES: usize = 100;
+    let pools: Vec<Option<&[ModuleRole]>> = spawns.iter().map(|spawn| ModuleRole::pool(spawn)).collect();
+    let mut best: Vec<Option<ModuleRole>> = vec![None; spawns.len()];
+    for _ in 0..TRIES {
+        let mut order: Vec<usize> = (0..spawns.len()).filter(|index| pools[*index].is_some()).collect();
+        fastrand::shuffle(&mut order);
+        let mut roles: Vec<Option<ModuleRole>> = vec![None; spawns.len()];
+        let mut complete = true;
+        for index in order {
+            let free: Vec<ModuleRole> = pools[index].into_iter().flatten()
+                .filter(|role| !roles.contains(&Some(**role)))
+                .copied()
+                .collect();
+            match fastrand::choice(&free) {
+                Some(role) => roles[index] = Some(*role),
+                None => complete = false,
+            }
+        }
+        if complete {
+            return roles;
+        }
+        if roles.iter().flatten().count() > best.iter().flatten().count() {
+            best = roles;
+        }
+    }
+    warn!("The cargo module spawn points need more roles than their pools have without repeating one");
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_role_twice() {
+        let spawns = [
+            "spawn_cargo_module_lifeboat",
+            "spawn_cargo_module_easy",
+            "spawn_cargo_module_easy",
+            "spawn_cargo_module_difficult",
+            "spawn_cargo_module_difficult",
+            "spawn_cargo_module_difficult",
+            "spawn_player",
+        ];
+        for _ in 0..50 {
+            let roles = assign_roles(&spawns);
+            assert_eq!(roles[0], Some(ModuleRole::Lifeboat));
+            assert_eq!(roles[6], None);
+            let given: Vec<ModuleRole> = roles.iter().flatten().copied().collect();
+            assert_eq!(given.len(), 6);
+            for (index, role) in given.iter().enumerate() {
+                assert!(!given[index + 1..].contains(role), "{role:?} given twice");
+            }
+            for index in 1..3 {
+                assert!(ModuleRole::EASY.contains(&roles[index].unwrap()));
+            }
+            for index in 3..6 {
+                assert!(ModuleRole::DIFFICULT.contains(&roles[index].unwrap()));
+            }
+        }
+    }
+
+    #[test]
+    fn capabilities() {
+        let ship = ModuleRole::Lifeboat.capabilities().union(ModuleRole::Generator.capabilities());
+        assert!(ship.has(Capability::Docking) && ship.has(Capability::Generator));
+        assert!(!ship.has(Capability::Craft));
+        assert!(Capabilities::ALL.has(Capability::SpaceTravel));
+    }
+}

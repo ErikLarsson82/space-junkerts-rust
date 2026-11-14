@@ -226,17 +226,22 @@ pub(crate) fn view_options<'a>(interactables: impl Iterator<Item = &'a Interacta
     options
 }
 
-/// A name for each of `options`, from the RUBE file of its world: "cargo-module-layout" is "Cargo module".
+/// A name for each of `options`, by `role` for a world inside a module that has one, as in "Silo", or else from the
+/// RUBE file of its world: "cargo-module-layout" is "Cargo module".
 /// A world inside a module with a nickname has it after its name, as in Cargo module "Agnes", see `nickname`.
 /// Where several others have the same name they are numbered in order, "Cargo module #1" and "Cargo module #2".
 pub(crate) fn view_names(
     options: &[WorldId],
     worlds: &PhysicsWorlds,
+    role: impl Fn(WorldId) -> Option<&'static str>,
     nickname: impl Fn(WorldId) -> Option<&'static str>,
 ) -> Vec<String> {
     let names: Vec<String> = options.iter()
         .map(|id| {
-            let name = worlds.get(*id).name.trim_end_matches("-layout").replace('-', " ");
+            let name = match role(*id) {
+                Some(role) => role.to_owned(),
+                None => worlds.get(*id).name.trim_end_matches("-layout").replace('-', " "),
+            };
             let mut letters = name.chars();
             letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
         })

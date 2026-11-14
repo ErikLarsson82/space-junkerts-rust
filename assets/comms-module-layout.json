@@ -1,0 +1,359 @@
+
+{
+	"allowSleep" : true,
+	"autoClearForces" : true,
+	"body" : 
+	[
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"fixture" : 
+			[
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : 2.558053731918335,
+							"y" : -1.799863696098328
+						},
+						"radius" : 0.1830663681030273
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"name" : "portal_to",
+							"string" : "deep-space"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "portal_fixture",
+					"sensor" : true
+				},
+				
+				{
+					"circle" : 
+					{
+						"center" : 
+						{
+							"x" : 1.131265401840210,
+							"y" : -0.5752752423286438
+						},
+						"radius" : 0.1325398087501526
+					},
+					"customProperties" : 
+					[
+						
+						{
+							"bool" : true,
+							"name" : "terminal"
+						}
+					],
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "terminal_fixture"
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "extra_stuff",
+			"position" : 
+			{
+				"x" : -1.216831564903259,
+				"y" : 1.632249116897583
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 1.570796370506287,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"fixture" : 
+			[
+				
+				{
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "wall_fixture",
+					"polygon" : 
+					{
+						"vertices" : 
+						{
+							"x" : 
+							[
+								-1.391613006591797,
+								-1.670193195343018,
+								-1.670193672180176,
+								-1.391613245010376
+							],
+							"y" : 
+							[
+								2.024857759475708,
+								2.024857759475708,
+								-2.059639930725098,
+								-2.059639692306519
+							]
+						}
+					}
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "wall",
+			"position" : 
+			{
+				"x" : 0.4364869892597198,
+				"y" : -0.5159649848937988
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"fixture" : 
+			[
+				
+				{
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "wall_fixture",
+					"polygon" : 
+					{
+						"vertices" : 
+						{
+							"x" : 
+							[
+								1.674372553825378,
+								1.674372553825378,
+								1.469242691993713,
+								1.469242691993713
+							],
+							"y" : 
+							[
+								-2.046338081359863,
+								2.038158893585205,
+								2.038158893585205,
+								-2.046338081359863
+							]
+						}
+					}
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "wall",
+			"position" : 
+			{
+				"x" : 0.9359782934188843,
+				"y" : 0
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 1.570796370506287,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"linearVelocity" : 0,
+			"name" : "wall",
+			"position" : 
+			{
+				"x" : 0.8163832426071167,
+				"y" : 0.2607781887054443
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 1.570796370506287,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"linearVelocity" : 0,
+			"name" : "wall",
+			"position" : 
+			{
+				"x" : 0.1617471277713776,
+				"y" : -0.3813423812389374
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 1.570796370506287,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"fixture" : 
+			[
+				
+				{
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "wall_fixture",
+					"polygon" : 
+					{
+						"vertices" : 
+						{
+							"x" : 
+							[
+								1.678784966468811,
+								1.400204539299011,
+								1.400204300880432,
+								1.678784728050232
+							],
+							"y" : 
+							[
+								1.968444585800171,
+								1.968444585800171,
+								-2.116052865982056,
+								-2.116052865982056
+							]
+						}
+					}
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "wall",
+			"position" : 
+			{
+				"x" : 0.4364870190620422,
+				"y" : 0.5059362649917603
+			},
+			"type" : 0
+		},
+		
+		{
+			"angle" : 0,
+			"angularVelocity" : 0,
+			"awake" : true,
+			"fixture" : 
+			[
+				
+				{
+					"density" : 1,
+					"friction" : 0.2,
+					"name" : "wall_fixture",
+					"polygon" : 
+					{
+						"vertices" : 
+						{
+							"x" : 
+							[
+								-1.390959978103638,
+								-1.390959978103638,
+								-1.596089959144592,
+								-1.596089959144592
+							],
+							"y" : 
+							[
+								-2.063309907913208,
+								2.021179914474487,
+								2.021179914474487,
+								-2.063309907913208
+							]
+						}
+					}
+				}
+			],
+			"linearVelocity" : 0,
+			"name" : "wall",
+			"position" : 
+			{
+				"x" : -0.07164478302001953,
+				"y" : 0
+			},
+			"type" : 0
+		}
+	],
+	"collisionbitplanes" : 
+	{
+		"names" : 
+		[
+			"bitplane1",
+			"bitplane2",
+			"bitplane3",
+			"bitplane4",
+			"bitplane5",
+			"bitplane6",
+			"bitplane7",
+			"bitplane8",
+			"bitplane9",
+			"bitplane10",
+			"bitplane11",
+			"bitplane12",
+			"bitplane13",
+			"bitplane14",
+			"bitplane15",
+			"bitplane16",
+			"bitplane17",
+			"bitplane18",
+			"bitplane19",
+			"bitplane20",
+			"bitplane21",
+			"bitplane22",
+			"bitplane23",
+			"bitplane24",
+			"bitplane25",
+			"bitplane26",
+			"bitplane27",
+			"bitplane28",
+			"bitplane29",
+			"bitplane30",
+			"bitplane31",
+			"bitplane32"
+		]
+	},
+	"continuousPhysics" : true,
+	"gravity" : 0,
+	"image" : 
+	[
+		
+		{
+			"aspectScale" : 1,
+			"body" : -1,
+			"center" : 
+			{
+				"x" : 0.4439405202865601,
+				"y" : 7.450580596923828e-09
+			},
+			"corners" : 
+			{
+				"x" : 
+				[
+					-1.606059432029724,
+					2.493940353393555,
+					2.493940353393555,
+					-1.606059432029724
+				],
+				"y" : [ -2, -2, 2, 2 ]
+			},
+			"file" : "1x/comms-module-layout.png",
+			"filter" : 0,
+			"glDrawElements" : [ 0, 1, 2, 2, 3, 0 ],
+			"glTexCoordPointer" : [ 0.0, 0.0, 1, 0.0, 1, 1, 0.0, 1 ],
+			"glVertexPointer" : 
+			[
+				-1.606059432029724,
+				-2,
+				2.493940353393555,
+				-2,
+				2.493940353393555,
+				2,
+				-1.606059432029724,
+				2
+			],
+			"name" : "image0",
+			"opacity" : 0.5,
+			"scale" : 4
+		}
+	],
+	"positionIterations" : 3,
+	"stepsPerSecond" : 60.0,
+	"subStepping" : false,
+	"velocityIterations" : 8,
+	"warmStarting" : true
+}

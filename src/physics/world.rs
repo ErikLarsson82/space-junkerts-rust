@@ -639,7 +639,8 @@ impl PhysicsWorlds {
 
     /// Adds the body of a RUBE file to a world, as the body of `entity`. Prefabs are authored around the origin,
     /// and `scale` makes everything in it that many times as big around the origin.
-    /// A portal on the body gets a new world of its own to lead into, made from the file it names.
+    /// A portal on the body gets a new world of its own to lead into, made from the file it names, or from the world
+    /// file `inside` instead when there is one, for prefabs that share a body but not an inside.
     /// The extension ports on the sides in `left_out` are left off the body.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn load_prefab(
@@ -651,6 +652,7 @@ impl PhysicsWorlds {
         angle: f32,
         scale: f32,
         left_out: &[Side],
+        inside: Option<&str>,
     ) -> Option<Prefab> {
         let json = load_json(path);
         let image = rube_image(&json).map(|image| image.scaled(scale));
@@ -658,7 +660,8 @@ impl PhysicsWorlds {
         let body_json = prefab_body_json(&json)?;
         let interactables = interactables_json(body_json)
             .filter_map(|(circle, action)| {
-                let mut interactable = InteractableDef::new(circle, action, |name| Some(self.create_inside(name, id)))?;
+                let portal = |name: &str| Some(self.create_inside(inside.unwrap_or(name), id));
+                let mut interactable = InteractableDef::new(circle, action, portal)?;
                 interactable.center = scale * interactable.center;
                 interactable.radius *= scale;
                 Some(interactable)
@@ -702,8 +705,8 @@ mod tests {
         let mut worlds = PhysicsWorlds::load();
         let (module, astronaut) = (Entity::from_raw_u32(1).unwrap(), Entity::from_raw_u32(2).unwrap());
         let at = B2vec2::new(10., -10.);
-        worlds.load_prefab(WorldId::DEEP_SPACE, module, "assets/cargo-module.json", at, 0., 1., &[]).unwrap();
-        worlds.load_prefab(WorldId::DEEP_SPACE, astronaut, "assets/astronaut.json", at, 0., 1., &[]).unwrap();
+        worlds.load_prefab(WorldId::DEEP_SPACE, module, "assets/cargo-module.json", at, 0., 1., &[], None).unwrap();
+        worlds.load_prefab(WorldId::DEEP_SPACE, astronaut, "assets/astronaut.json", at, 0., 1., &[], None).unwrap();
         let world = worlds.get(WorldId::DEEP_SPACE);
         let body = world.bodies[&astronaut].clone();
         assert!(world.overlaps(&body));

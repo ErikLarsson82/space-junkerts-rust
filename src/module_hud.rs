@@ -1,22 +1,33 @@
 //! The starting cargo module shows how its ship is doing on its hull, with cargo-module-hud drawn over its art: small
 //! bars for the raw materials the whole ship stores, see material_bars.rs, a tiny battery for its on-board battery,
 //! which steps down and blinks when it runs empty like the other battery animations, and a lightning bolt that lights
-//! up while a generator of the ship is active, oxidizing ice into fuel or burning fuel into charge. Any generator
-//! tethered or docked to it counts, as the on-board batteries share their charge.
-//! Not here: the generator is in generator.rs, and the on-board battery in interact.rs.
+//! up while the ship makes power. The big bolt that is the art of the generator module lights up the same way.
+//! A ship makes power while one of its generators is active, oxidizing ice into fuel or burning fuel into charge, or
+//! while someone turns one of its handcranks. Anything tethered or docked counts, as the on-board batteries share
+//! their charge, so the lifeboat and the generator module light up together.
+//! Not here: the generator is in generator.rs, the handcrank in terminal.rs, and the on-board battery in interact.rs.
+
+use std::collections::HashSet;
 
 use bevy::prelude::*;
 
 use crate::{
     battery_indicator::{EmptySeconds, Sheet},
+    derelict::RoleArt,
     generator::Generator,
     interact::{BatteryCharge, Interactable, ON_BOARD_CAPACITY},
     material_bars::{ART_PIXEL, Bar, BarLayout, BarSprites, fill_bar_sprites, ship_materials, spawn_bar_sprites},
+    module_roles::ModuleRole,
     physics::{InWorld, PhysicsWorlds},
     player::Player,
     spacecraft::tethered_to,
     storage::RawStorage,
+    terminal::TerminalScreen,
 };
+
+// The art of the generator module, see module_roles.rs, with its bolt lit
+const GENERATOR_MODULE_ART: &str = "4x/generator-module.png";
+const GENERATOR_MODULE_ON_ART: &str = "4x/generator-module-on.png";
 
 const HUD_ART: &str = "4x/cargo-module-hud.png";
 const BATTERY_ART: &str = "4x/battery_animation_tiny.png";
@@ -60,13 +71,56 @@ struct HudParts {
 struct HudArt {
     generation_on: Handle<Image>,
     generation_off: Handle<Image>,
+    generator_module: Handle<Image>,
+    generator_module_on: Handle<Image>,
 }
 
 fn load_hud_art(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.insert_resource(HudArt {
         generation_on: asset_server.load(GENERATION_ON_ART),
         generation_off: asset_server.load(GENERATION_OFF_ART),
+        generator_module: asset_server.load(GENERATOR_MODULE_ART),
+        generator_module_on: asset_server.load(GENERATOR_MODULE_ON_ART),
     });
+}
+
+/// What makes power right now: the active generators, and the modules whose handcrank someone is turning
+fn power_makers(generators: &Query<(Entity, &Generator)>, screens: &Query<&TerminalScreen>) -> HashSet<Entity> {
+    generators.iter()
+        .filter(|(_, generator)| generator.active())
+        .map(|(module, _)| module)
+        .chain(screens.iter().filter_map(TerminalScreen::handcranked))
+        .collect()
+}
+
+/// The ship `module` is part of makes power, see power_makers
+fn makes_power(worlds: &PhysicsWorlds, module: Entity, makers: &HashSet<Entity>) -> bool {
+    !makers.is_empty() && tethered_to(worlds, module).iter().any(|entity| makers.contains(entity))
+}
+
+/// Lights the bolt that is the art of each generator module while its ship makes power
+fn light_generator_modules(
+    art: Res<HudArt>,
+    worlds: NonSend<PhysicsWorlds>,
+    modules: Query<(Entity, &ModuleRole, &Children)>,
+    generators: Query<(Entity, &Generator)>,
+    screens: Query<&TerminalScreen>,
+    mut role_art: Query<&mut Sprite, With<RoleArt>>,
+) {
+    let makers = power_makers(&generators, &screens);
+    for (module, role, children) in &modules {
+        if *role != ModuleRole::Generator {
+            continue;
+        }
+        let image = if makes_power(&worlds, module, &makers) { &art.generator_module_on } else { &art.generator_module };
+        for child in children {
+            if let Ok(mut sprite) = role_art.get_mut(*child)
+                && sprite.image != *image
+            {
+                sprite.image = image.clone();
+            }
+        }
+    }
 }
 
 /// Where the middle of something at `at`, `size` big on the hud, is from the middle of the module, in bevy world units
@@ -121,13 +175,15 @@ fn show_module_huds(
     art: Res<HudArt>,
     worlds: NonSend<PhysicsWorlds>,
     mut modules: Query<(Entity, &mut HudParts, &Children)>,
-    generators: Query<&Generator>,
+    generators: Query<(Entity, &Generator)>,
+    screens: Query<&TerminalScreen>,
     portals: Query<&Interactable>,
     batteries: Query<(&InWorld, &BatteryCharge)>,
     storages: Query<&RawStorage, Without<Player>>,
     mut bar_sprites: Query<(&mut Sprite, &mut Transform), With<Bar>>,
     mut sprites: Query<(&mut Sprite, &mut Visibility), Without<Bar>>,
 ) {
+    let makers = power_makers(&generators, &screens);
     for (module, mut parts, children) in &mut modules {
         fill_bar_sprites(&parts.bars, ship_materials(&worlds, module, &storages), &mut bar_sprites);
 
@@ -148,10 +204,7 @@ fn show_module_huds(
         }
 
         if let Ok((mut sprite, _)) = sprites.get_mut(parts.generation) {
-            // Any generator of the ship, as their charge is shared between the on-board batteries, see power.rs
-            let active = tethered_to(&worlds, module).iter()
-                .any(|entity| generators.get(*entity).is_ok_and(Generator::active));
-            let image = if active { &art.generation_on } else { &art.generation_off };
+            let image = if makes_power(&worlds, module, &makers) { &art.generation_on } else { &art.generation_off };
             if sprite.image != *image {
                 sprite.image = image.clone();
             }
@@ -164,6 +217,6 @@ pub(crate) struct ModuleHudPlugin;
 impl Plugin for ModuleHudPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, load_hud_art)
-            .add_systems(Update, (add_module_huds, show_module_huds).chain());
+            .add_systems(Update, ((add_module_huds, show_module_huds).chain(), light_generator_modules));
     }
 }

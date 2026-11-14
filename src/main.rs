@@ -20,6 +20,7 @@ mod enemy;
 mod interact;
 mod inventory;
 mod junk;
+mod module_roles;
 mod lights;
 mod nicknames;
 mod module_hud;

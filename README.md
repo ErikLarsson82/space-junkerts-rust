@@ -103,3 +103,16 @@ Kanske pröva icke-Vulcan?
 - Docking
 - Space Travel
 - Recharge astronauts
+
+
+A possible split into derelicts
+The idea is that each capability gets its own module, with art that shows what it does.
+
+Module	Takes over	First-step value
+Lifeboat (start)	Battery, handcrank, small storage, starting kit, Recharge, Camera	Keeps you alive. Can't make anything.
+Power plant	Generator, plus the bolt on its hull	Steady charge, but needs an ice supply
+Workshop	Craft and Upgrade	Better tools, but needs metal and circuits
+Shipyard	Build ship module, autobuild, frame schematics	Expanding ships, the long-term route
+Silo	Large raw storage, material bars	Lifts the carry and storage limit
+Comms	Distress call, maybe Camera	Risk for reward, once enemies drop loot
+Nav core	Space travel, needs cockpit and engine	The end goal

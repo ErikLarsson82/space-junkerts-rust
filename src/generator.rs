@@ -1,7 +1,9 @@
-//! The generator in every cargo module, which turns ice into charge for the module's on-board battery. Once started it
+//! The generator of the generator module, and of a cargo module without a role, see module_roles.rs, which turns ice
+//! into charge for the module's on-board battery. Once started it
 //! takes one ice from the module's storage, or from a module tethered to it, and oxidizes it into fuel over
 //! OXIDIZE_SECONDS. Then it burns the fuel over BURN_SECONDS, charging the on-board battery as it goes, and takes the
-//! next ice. Stopping it pauses it where it is.
+//! next ice. Stopping it pauses it where it is. A module without an on-board battery of its own, as the generator
+//! module, charges the emptiest one of its ship instead.
 //! For trying it out, I loads one ice straight into every generator, and I again takes away all the ice, from the
 //! generators and from the storage of every ship module, so the running ones stall.
 //! Not here: it is started and stopped at the terminal, which shows how far along it is, see terminal.rs.
@@ -10,6 +12,7 @@ use bevy::prelude::*;
 
 use crate::{
     interact::{BatteryCharge, Interactable, ON_BOARD_CAPACITY},
+    module_roles::NeedsRepair,
     physics::{InWorld, PhysicsWorlds, RawMaterial, WorldId},
     player::Player,
     spacecraft::tethered_to,
@@ -54,13 +57,22 @@ impl Generator {
 fn run_generators(
     time: Res<Time>,
     worlds: NonSend<PhysicsWorlds>,
-    mut generators: Query<(Entity, &mut Generator, &Children)>,
+    // A broken one does nothing until it is repaired
+    mut generators: Query<(Entity, &mut Generator), Without<NeedsRepair>>,
+    children: Query<&Children>,
     portals: Query<&Interactable>,
     mut storages: Query<&mut RawStorage, Without<Player>>,
-    mut batteries: Query<(&InWorld, &mut BatteryCharge)>,
+    mut batteries: Query<(Entity, &InWorld, &mut BatteryCharge)>,
 ) {
     let seconds = time.delta_secs();
-    for (module, mut generator, children) in &mut generators {
+    // The on-board batteries inside a module, which are in the world its portal leads into
+    let batteries_in = |module: Entity, batteries: &Query<(Entity, &InWorld, &mut BatteryCharge)>| -> Vec<(Entity, u32)> {
+        let inside: Vec<WorldId> = children.get(module).into_iter().flatten()
+            .filter_map(|child| portals.get(*child).ok()?.leads_to())
+            .collect();
+        batteries.iter().filter(|(_, in_world, _)| inside.contains(&in_world.0)).map(|(battery, _, charge)| (battery, charge.0)).collect()
+    };
+    for (module, mut generator) in &mut generators {
         if !generator.running {
             continue;
         }
@@ -75,10 +87,18 @@ fn run_generators(
                 generator.charge_due += burnt * CHARGE_PER_ICE;
                 let whole = generator.charge_due as u32;
                 generator.charge_due -= whole as f32;
-                // The on-board battery is in the world the module's portal leads into
-                let inside: Vec<WorldId> = children.iter().filter_map(|child| portals.get(child).ok()?.leads_to()).collect();
-                if let Some((_, mut battery)) = batteries.iter_mut().find(|(in_world, _)| inside.contains(&in_world.0)) {
-                    battery.0 = (battery.0 + whole).min(ON_BOARD_CAPACITY);
+                // Its own on-board battery, or the emptiest one of its ship if it has none, as the generator module
+                // hasn't. The ship's batteries share their charge anyway, see power.rs.
+                let own = batteries_in(module, &batteries).into_iter().next();
+                let target = own.or_else(|| {
+                    tethered_to(&worlds, module).into_iter()
+                        .flat_map(|entity| batteries_in(entity, &batteries))
+                        .min_by_key(|(_, charge)| *charge)
+                });
+                if let Some((battery, _)) = target
+                    && let Ok((.., mut charge)) = batteries.get_mut(battery)
+                {
+                    charge.0 = (charge.0 + whole).min(ON_BOARD_CAPACITY);
                 }
                 if left - burnt <= 0. { GeneratorPhase::Empty } else { GeneratorPhase::Burning(left - burnt) }
             }

@@ -12,6 +12,7 @@ use box2d_rs::b2_body::BodyPtr;
 
 use crate::{
     FreePower,
+    derelict::Derelict,
     interact::{BatteryCharge, Interactable},
     physics::{ART_PIXELS_PER_METER, InWorld, PIXELS_PER_METER, PhysicsWorlds, UserData, WorldId},
     player::{Equipment, Player},
@@ -223,10 +224,11 @@ pub(crate) fn distribute_power(
     }
 }
 
+/// The power indicator of a module pulses while it has power, but not while it is derelict, see derelict.rs
 fn pulse_power_indicators(
     time: Res<Time>,
     mut indicators: Query<(&ChildOf, &mut Sprite), With<PowerIndicator>>,
-    powered: Query<(), With<Powered>>,
+    powered: Query<(), (With<Powered>, Without<Derelict>)>,
 ) {
     // Goes from 0 to 1 and back, smoothly
     let pulse = 0.5 - 0.5 * (time.elapsed_secs() / PULSE_SECONDS * std::f32::consts::TAU).cos();
